@@ -145,6 +145,12 @@ node agent-run/bin/agent-run.mjs --harness pi --prompt-file task.md --out ./out
 
 Usage, exit codes and fork rules: [`AGENTS.md`](AGENTS.md). Design: [`docs/agent-run/design.md`](docs/agent-run/design.md).
 
+## Interactive coding workspaces (fork only)
+
+Use [`crabhelm-workspace`](docs/coding-workspaces.md) to provision and reconnect to a
+coding session on a Crabbox lease. It supports OpenCode V2 through Rune, and
+Pi, the `pii` fork, Rusty, Codex and Claude Code through their terminal clients.
+
 ## Testing
 `pnpm check` runs build and type checks plus the Node, AWS adapter, and Worker test tiers. `pnpm test` runs the fast Node domain suite (`node:test`). Tests under `tests/aws/` cover AWS identity, configuration, storage, PostgreSQL state, and coordinator behavior. `pnpm test:workers` runs the Worker and both Durable Objects inside workerd via `@cloudflare/vitest-pool-workers` (`tests/workers/`), covering router host-splitting, the Access auth gate, SQLite-backed control-plane state, and the hibernatable runtime-bridge reconnect path against the real runtime.
 

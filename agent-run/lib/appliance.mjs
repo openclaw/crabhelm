@@ -34,7 +34,7 @@ function uniqueSuffix() {
 }
 
 // Write a shared cache file so readers see the old file or the complete new one.
-function writeFileAtomic(path, data, options) {
+export function writeFileAtomic(path, data, options) {
   const tmp = path + "." + uniqueSuffix() + ".tmp";
   try {
     writeFileSync(tmp, data, options);
@@ -107,7 +107,7 @@ function ownerAlive(name, verified) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function withCacheLock(config, name, { log, waitMessage } = {}, action) {
+export async function withCacheLock(config, name, { log, waitMessage } = {}, action) {
   ownStartId ??= processStartId(process.pid);
   const dir = join(config.cacheDir, "locks", name.replace(/[^A-Za-z0-9._-]/g, "_"));
   const mine = [HOST_ID, process.pid, ownStartId, randomBytes(6).toString("hex")].join(".");
