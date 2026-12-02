@@ -18,10 +18,11 @@ export class Crabbox {
     return ["--provider", this.#config.crabboxProvider];
   }
 
-  async warmup(slug, log = process.stderr, { onSpawn } = {}) {
+  async warmup(slug, log = process.stderr, { onSpawn, leaseId } = {}) {
     const c = this.#config;
     const result = await this.#run("crabbox", [
       "warmup", ...this.#providerArgs(), "--type", c.crabboxType, "--class", "standard", "--slug", slug,
+      ...(leaseId ? ["--lease-id", leaseId] : []),
       ...(c.crabboxProvider === "serve" && c.crabboxMachine ? ["--serve-machine", c.crabboxMachine] : []),
       "--idle-timeout", c.leaseIdleTimeout, "--ttl", c.leaseTtl,
     ], { cwd: this.#cwd, stdout: "capture", stderr: "capture", onSpawn });
