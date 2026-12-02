@@ -1,3 +1,4 @@
+import { StringDecoder } from "node:string_decoder";
 import { run } from "./proc.mjs";
 import { quote, splitWords } from "./shell.mjs";
 
@@ -20,17 +21,30 @@ export class Crabbox {
 
   async warmup(slug, log = process.stderr, { onSpawn, leaseId } = {}) {
     const c = this.#config;
+    const watchProgress = (stream) => {
+      const decoder = new StringDecoder("utf8");
+      let pending = "";
+      const writeLines = (text) => {
+        const lines = (pending + text).split("\n");
+        pending = lines.pop();
+        for (const line of lines) if (/^(leased|ready|warmup complete|serve route|run details|waiting)/.test(line)) log.write("agent-run: crabbox " + line + "\n");
+      };
+      stream.on("data", (chunk) => writeLines(decoder.write(chunk)));
+      stream.once("end", () => writeLines(decoder.end() + "\n"));
+    };
     const result = await this.#run("crabbox", [
       "warmup", ...this.#providerArgs(), "--type", c.crabboxType, "--class", "standard", "--slug", slug,
       ...(leaseId ? ["--lease-id", leaseId] : []),
       ...(c.crabboxProvider === "serve" && c.crabboxMachine ? ["--serve-machine", c.crabboxMachine] : []),
       "--idle-timeout", c.leaseIdleTimeout, "--ttl", c.leaseTtl,
-    ], { cwd: this.#cwd, stdout: "capture", stderr: "capture", onSpawn });
+    ], { cwd: this.#cwd, stdout: "capture", stderr: "capture", onSpawn: (child) => {
+      onSpawn?.(child);
+      watchProgress(child.stdout);
+      watchProgress(child.stderr);
+    } });
     const text = result.stdout + "\n" + result.stderr;
-    for (const line of text.split("\n")) if (/^(leased|ready|warmup complete|serve route|run details|waiting)/.test(line)) log.write("agent-run: crabbox " + line + "\n");
     const leased = /leased (\S+) slug=(\S+)/.exec(text);
     if (result.code !== 0 || !leased) {
-      for (const line of text.trim().split("\n").slice(-5)) log.write("agent-run: crabbox " + line + "\n");
       const capacity = /serve_capacity_unavailable|awaiting-capacity/.test(text);
       const error = new Error("crabbox warmup failed (exit " + result.code + ")" + (capacity ? ": no broker capacity" : ""));
       error.capacity = capacity;
