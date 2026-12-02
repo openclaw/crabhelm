@@ -746,6 +746,7 @@ test("the Codex box config routes through the tunnel and names only the key vari
   assert.match(toml, /^model_provider = "clawrouter"$/m);
   assert.match(toml, /^base_url = "http:\/\/127\.0\.0\.1:18789\/v1"$/m);
   assert.match(toml, /^env_key = "CLAWROUTER_API_KEY"$/m);
+  assert.match(toml, /^supports_websockets = true$/m);
   assert.deepEqual(HARNESSES.codex.remoteEnv({ configDir: "/w/config" }), { CODEX_HOME: "/w/config/codex" });
   assert.deepEqual(HARNESSES.codex.localArgv({ model: "clawrouter/gpt-x", prompt: "hi", sessionDir: "/s" }).slice(-3), ["gpt-x", "--", "hi"]);
 });

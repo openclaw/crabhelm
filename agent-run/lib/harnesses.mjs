@@ -118,6 +118,7 @@ const codex = {
       "base_url = " + JSON.stringify(new URL(remoteBaseUrl).origin + "/v1"),
       "env_key = \"CLAWROUTER_API_KEY\"",
       "wire_api = \"responses\"",
+      "supports_websockets = true",
       "",
     ].join("\n");
     return { "codex/config.toml": toml };
