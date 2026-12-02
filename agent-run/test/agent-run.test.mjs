@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Writable } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { test } from "node:test";
 import { applianceKey, boxPackages, buildAppliance, integrityMatches } from "../lib/appliance.mjs";
 import { ClawRouterAdmin, IN_POD_SCRIPT, newKeyName } from "../lib/clawrouter.mjs";
 import { Crabbox, sshCommand } from "../lib/crabbox.mjs";
-import { childEnv } from "../lib/proc.mjs";
+import { childEnv, run } from "../lib/proc.mjs";
 import { HARNESSES } from "../lib/harnesses.mjs";
 import { agentRun, applianceInstallCommand, applianceRestoreCommand, remoteApplianceCache, sweep, EXIT_INFRA, EXIT_QUEUED } from "../lib/run.mjs";
 import { loadConfig } from "../lib/config.mjs";
@@ -328,6 +329,20 @@ test("warmup requests standard capacity and the selected donor", async () => {
   assert.equal((await box.warmup("s", sink())).leaseId, "cbx_1");
 });
 
+test("warmup retains failure classification and lease parsing without printing raw diagnostics", async () => {
+  const box = new Crabbox(loadConfig({}), {
+    runner: (_command, _args, options) => run(process.execPath, ["-e", String.raw`
+      process.stdout.write("leased cbx_1 slug=s\n");
+      process.stderr.write("serve_capacity_unavailable CLAWROUTER_API_KEY=clawrouter-live-fixture-key\n");
+      process.exitCode = 1;
+    `], options),
+  });
+  let output = "";
+  const log = new Writable({ write(chunk, _enc, done) { output += chunk; done(); } });
+  await assert.rejects(box.warmup("s", log), { message: "crabbox warmup failed (exit 1): no broker capacity", capacity: true, leaseId: "cbx_1" });
+  assert.equal(output, "agent-run: crabbox leased cbx_1 slug=s\n");
+});
+
 test("sweep leaves other hosts' keys alone and revokes only a dead local run", async () => {
   const stateDir = mkdtempSync(join(tmpdir(), "agent-run-sweep-"));
   mkdirSync(join(stateDir, "locks"));
@@ -412,6 +427,83 @@ function remoteFixture({ runExit = 0, failUpload = false, cacheHit = false, remo
   };
   return fixture;
 }
+
+test("remote warmup logs complete allowlisted progress before exit and still cleans up the lease", { timeout: 10000 }, async ({ signal }) => {
+  const fixture = remoteFixture();
+  const input = new PassThrough();
+  const { promise: leaseWritten, resolve: observeLease } = Promise.withResolvers();
+  let output = "";
+  let beforeLease;
+  let atLease;
+  let warmupChild;
+  let stoppedSlug;
+  fixture.deps.log = new Writable({ write(chunk, _enc, done) { output += chunk; done(); } });
+  fixture.deps.crabbox = new Crabbox(fixture.deps.config, {
+    runner: async (command, args, options) => {
+      assert.equal(command, "crabbox");
+      if (args[0] === "ssh") return { code: 0, stdout: "ssh -p 22 u@cbx_1\n", stderr: "" };
+      if (args[0] === "stop") {
+        fixture.events.push("stop");
+        stoppedSlug = args.at(-1);
+        return { code: 0, stdout: "released lease=cbx_1\n", stderr: "" };
+      }
+      assert.equal(args[0], "warmup");
+      fixture.events.push("warmup");
+      const slug = args[args.indexOf("--slug") + 1];
+      return run(process.execPath, ["-e", String.raw`
+        process.stdout.write("lea");
+        process.stdin.once("data", () => {
+          process.stdout.write("sed cbx_1 slug=" + process.argv[1] + "\n");
+          process.stdout.write("CLAWROUTER_API_KEY=clawrouter-live-fixture-key\ndebug waiting for SSH\n");
+          process.stderr.write("HOME=/private/workspace\nwaiting for SSH\nwarmup complete");
+        });
+        process.stdin.resume();
+      `, slug], {
+        ...options, input,
+        onSpawn(child) {
+          options.onSpawn(child);
+          warmupChild = child;
+          let raw = "";
+          child.stdout.on("data", (chunk) => {
+            raw += chunk;
+            if (raw === "lea") {
+              beforeLease = output;
+              input.write("finish line\n");
+            }
+            if (raw.endsWith("debug waiting for SSH\n")) {
+              atLease = output;
+              observeLease();
+            }
+          });
+        },
+      });
+    },
+  });
+  const running = agentRun(fixture.options, fixture.deps);
+  try {
+    await Promise.race([leaseWritten, running.then(() => assert.fail("warmup already ended")), once(signal, "abort").then(() => { throw signal.reason; })]);
+    assert.doesNotMatch(beforeLease, /agent-run: crabbox /);
+    assert.match(atLease, /agent-run: crabbox leased cbx_1 slug=\S+\n/);
+    assert.equal(warmupChild.exitCode, null);
+    assert.equal(warmupChild.signalCode, null);
+    assert.deepEqual(fixture.events, ["mint", "warmup"]);
+    input.end();
+    assert.equal(await running, 0);
+    const receipt = JSON.parse(readFileSync(join(fixture.options.out, "receipt.json"), "utf8"));
+    assert.equal(receipt.target.leaseId, "cbx_1");
+    assert.equal(stoppedSlug, receipt.target.slug);
+    assert.deepEqual(receipt.target.cleanup, { stopped: true, exitCode: 0, lease: "cbx_1" });
+    assert.deepEqual(fixture.events, ["mint", "warmup", "revoke", "stop"]);
+    assert.deepEqual(output.split("\n").filter((line) => line.startsWith("agent-run: crabbox ")).sort(), [
+      "agent-run: crabbox leased cbx_1 slug=" + receipt.target.slug,
+      "agent-run: crabbox waiting for SSH",
+      "agent-run: crabbox warmup complete",
+    ]);
+  } finally {
+    input.end();
+    try { await running; } finally { rmSync(fixture.dir, { recursive: true, force: true }); }
+  }
+});
 
 test("agent-run place prints the capacity decision and treats queued placement as a successful lookup", () => {
   const dir = mkdtempSync(join(tmpdir(), "agent-run-place-"));
