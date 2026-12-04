@@ -17,12 +17,14 @@ async function main() {
   if (extra.length || !["start", "connect", "shell", "status", "password", "stop"].includes(command)) throw new Error(usage);
   if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name ?? "")) throw new Error("Use a workspace name of 1–40 lowercase letters, digits or hyphens, starting with a letter or digit.");
   if (command === "start" ? !Object.hasOwn(PROFILES, harness) : harness !== undefined) throw new Error(usage);
+  const portHarnesses = new Set(["opencode", "t3"]);
   const port = values["local-port"];
-  if (port !== undefined && (command !== "start" || harness !== "opencode" || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
-    throw new Error("--local-port is only for OpenCode workspaces and must be in 1..65535.");
+  if (port !== undefined && (command !== "start" || !portHarnesses.has(harness) || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
+    throw new Error("--local-port is only for OpenCode and T3 Code workspaces and must be in 1..65535.");
   }
   if (values.connect && command !== "start") throw new Error("--connect is only for starting a workspace.");
-  const options = { name, harness, localPort: Number(port ?? 14096) };
+  const defaultPort = harness === "t3" ? 13773 : 14096;
+  const options = { name, harness, localPort: Number(port ?? defaultPort) };
   const exitCode = await workspace(command, options);
   return values.connect ? await workspace("connect", options) : exitCode;
 }

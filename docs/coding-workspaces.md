@@ -26,6 +26,30 @@ The URL and password stay the same for this workspace, so `node "$workspace"
 connect my-project` reuses the saved entry. Give each simultaneous OpenCode
 workspace its own local port.
 
+## T3 Code workspaces
+
+Start an isolated T3 Code server on a Crabbox Serve lease and link it into your
+local T3 Code instance:
+
+```sh
+node "$workspace" start my-project t3 --local-port 13773
+```
+
+`start` mints a per-workspace ClawRouter key, installs T3 Code (`0.1.13`) plus
+pinned provider runtimes (`claude`, `codex`, `pi`, controlled via
+`CRABHELM_T3_PROVIDERS=claude,codex,pi` or `none`), starts `t3 serve` on
+loopback inside the lease, opens a detached dual SSH tunnel (`-L` local port
+`13773` by default to guest `3773`, and `-R` guest `18789` back to ClawRouter),
+and links the workspace into local T3 Code (`t3 environment link --access
+full-access`). Only the key name and `environmentId` are stored in the owner-only
+workspace state file; the ClawRouter token never lands in logs or state JSON.
+
+Use `node "$workspace" connect my-project` to ensure the remote T3 Code server
+and dual SSH tunnel are alive, or `node "$workspace" stop my-project` to tear
+down the tunnel, unlink the T3 Code environment, revoke and verify the
+ClawRouter key, and release the Crabbox lease. Give each simultaneous `t3`
+workspace its own `--local-port`.
+
 For terminal harnesses, replace `opencode` with any of these names and omit
 `--local-port`:
 

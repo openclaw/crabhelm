@@ -5,6 +5,19 @@
     "sha256": "361718c444e49af2ca5a110c83ba6a8901143f23ab285ebbef0341f391f482a9"
   },
   "workspaceHarnesses": {
+    "t3": {
+      "package": "t3",
+      "version": "0.1.13",
+      "bin": "t3",
+      "platform": "linux-x64",
+      "artifact": {
+        "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.13/t3-0.1.13-linux-x64.tar.gz",
+        "format": "bundle",
+        "bundleDir": "t3-release",
+        "binPath": "t3-0.1.13-linux-x64/t3",
+        "sha256": "64e0f8446d3f618b157d4e5a0a6808ab3c8bf1a1b3e44eab3100e554be05e5d7"
+      }
+    },
     "opencode": {
       "package": "opencode",
       "version": "2.4.3",
