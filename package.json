@@ -46,7 +46,7 @@
     "typebox": "1.4.3",
     "vitest": "4.1.12",
     "wrangler": "4.156.2",
-    "ws": "8.22.1"
+    "ws": "8.23.0"
   },
   "files": [
     "dist/index.js",
