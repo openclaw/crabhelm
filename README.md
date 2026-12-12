@@ -109,6 +109,10 @@ Treat the fleet router origin, tenant, provider allowlist, model-to-provider map
 
 ## Runtime credential recovery
 
+On AWS, a runtime peer that stops reading automatic pong replies is disconnected
+when those replies exceed the WebSocket queue limit; other runtime connections
+and HTTP requests remain available.
+
 The runtime bridge refreshes persisted credentials that are at least five minutes old before claiming work, and remembers refreshes requested while disconnected. A rejected connection ticket (HTTP 401 or 403) stops reconnect attempts and terminates outstanding agent process groups before the bridge exits with a failure status. SIGTERM-resistant groups receive SIGKILL, including when shutdown timers run late.
 
 ## Managed OpenTelemetry

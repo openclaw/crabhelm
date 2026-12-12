@@ -97,6 +97,8 @@ async function appliance(t: TestContext) {
   await mkdir(state, { recursive: true });
   await mkdir(path.dirname(openclaw), { recursive: true });
   await mkdir(bin);
+  // Do not inherit an enclosing ESM package when TMPDIR is inside the checkout.
+  await writeFile(path.join(root, "package.json"), '{"type":"commonjs"}\n');
   await writeFile(plugin, "fixed plugin I/O fixture\n");
   await writeFile(bridge, "setInterval(() => {}, 60_000);\n");
   await writeFile(calls, "");
