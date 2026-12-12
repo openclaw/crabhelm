@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import test from "node:test";
 import type { Pool } from "pg";
 import WebSocket, { WebSocketServer } from "ws";
@@ -349,7 +349,60 @@ test("failed runtime upgrade does not enter the coordinator", async (t) => {
   assert.equal(claimReads(harness.pool), 0);
 });
 
-async function openHarness(holdActive?: Promise<void>): Promise<{ port: number; pool: FakePool; close(): Promise<void> }> {
+test("a stalled runtime ping flood closes without disabling the listener", async (t) => {
+  const harness = await openHarness();
+  t.after(() => harness.close());
+  const connect = async (runtimeId: string): Promise<WebSocket> => {
+    const ticket = await signClaims<RuntimeTicketClaims>(signingSecret, {
+      typ: "runtime-ticket",
+      aud: "crabhelm-runtime-connect",
+      clawId,
+      runtimeId,
+      refreshJti: runtimeId,
+    }, 30);
+    const client = new WebSocket(
+      `ws://127.0.0.1:${harness.port}/api/runtime/connect?clawId=${clawId}`,
+      ["crabhelm.runtime.v1", `crabhelm.ticket.${ticket}`],
+    );
+    t.after(() => closeClient(client));
+    let ready = false;
+    client.on("message", (data) => {
+      ready ||= JSON.parse(data.toString()).type === "runtime.ready";
+    });
+    await waitFor(() => ready, 2_000);
+    return client;
+  };
+
+  const peer = new Promise<WebSocket>((resolve) => {
+    harness.webSocketServer.once("connection", resolve);
+  });
+  const stalled = await connect("runtime-ping-flood");
+  const serverSocket = await peer;
+  const transport = (serverSocket as unknown as { _socket: Socket })._socket;
+  const originalWrite = transport.write;
+  let writes = 0;
+  let pings = 0;
+  serverSocket.on("ping", () => { pings += 1; });
+  stalled.pause();
+  // Hold write callbacks across reads to model a peer that never drains pongs.
+  transport.write = (() => { writes += 1; return false; }) as typeof transport.write;
+  try {
+    for (let index = 0; index < 64 && serverSocket.readyState === WebSocket.OPEN; index += 1) {
+      stalled.ping("ping");
+      await waitFor(() => pings > index || serverSocket.readyState === WebSocket.CLOSED, 2_000);
+    }
+    await waitFor(() => serverSocket.readyState === WebSocket.CLOSED, 2_000);
+    assert.ok(writes > 0);
+  } finally {
+    transport.write = originalWrite;
+  }
+  stalled.resume();
+  assert.equal((await fetch(`http://127.0.0.1:${harness.port}/healthz`)).status, 200);
+  const following = await connect("runtime-after-ping-flood");
+  assert.equal(following.readyState, WebSocket.OPEN);
+});
+
+async function openHarness(holdActive?: Promise<void>): Promise<{ port: number; pool: FakePool; webSocketServer: WebSocketServer; close(): Promise<void> }> {
   const pool = new FakePool();
   if (holdActive) pool.holdActive = holdActive;
   const config = loadAwsConfig(runtimeEnvironment());
@@ -369,7 +422,11 @@ async function openHarness(holdActive?: Promise<void>): Promise<{ port: number; 
       return protocols.has("crabhelm.runtime.v1") ? "crabhelm.runtime.v1" : false;
     },
   });
-  const server = createAwsHttpServer((_request, response) => {
+  const server = createAwsHttpServer((request, response) => {
+    if (request.url === "/healthz") {
+      response.end("ok");
+      return;
+    }
     response.statusCode = 404;
     response.end("not found");
   });
@@ -394,6 +451,7 @@ async function openHarness(holdActive?: Promise<void>): Promise<{ port: number; 
   return {
     port: address.port,
     pool,
+    webSocketServer,
     async close() {
       for (const socket of webSocketServer.clients) socket.terminate();
       await Promise.race([
