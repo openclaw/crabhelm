@@ -18,6 +18,7 @@ import {
   UnconfiguredChildCoreProvider,
   type ChildCoreProvider,
 } from "./src/providers.js";
+import { rollOutPolicy } from "./src/policy-rollout.js";
 import { CrabhelmReconciler } from "./src/reconciler.js";
 import { CrabhelmRegistry } from "./src/registry.js";
 import path from "node:path";
@@ -239,53 +240,10 @@ export default definePluginEntry({
             if (clawIds.length > 1 && !canaryId) {
               throw new Error("canaryId is required when applying a policy to multiple claws");
             }
-            const results: Array<{ clawId: string; ok: boolean; canary: boolean; claw?: ClawRecord; error?: string }> = [];
-            if (canaryId) {
-              await registry.applyPolicy(
-                policyId,
-                version,
-                [canaryId],
-                expectedGenerations,
-                "gateway-operator",
-              );
-              const canary = await reconcilePolicyTarget(reconciler, canaryId, true);
-              results.push(canary);
-              if (!canary.ok) {
-                return {
-                  policyId,
-                  version,
-                  canaryId,
-                  aborted: true,
-                  remainingNotApplied: clawIds.filter((id) => id !== canaryId),
-                  results,
-                };
-              }
-            }
-            const remaining = clawIds.filter((id) => id !== canaryId);
-            if (remaining.length) {
-              await registry.applyPolicy(
-                policyId,
-                version,
-                remaining,
-                expectedGenerations,
-                "gateway-operator",
-              );
-              results.push(...await mapConcurrent(
-                remaining,
-                3,
-                (clawId) => reconcilePolicyTarget(reconciler, clawId, false),
-              ));
-            }
-            return {
-              policyId,
-              version,
-              canaryId,
-              aborted: false,
-              requested: results.length,
-              succeeded: results.filter((result) => result.ok).length,
-              failed: results.filter((result) => !result.ok).length,
-              results,
-            };
+            return rollOutPolicy(registry, reconciler, {
+              policyId, version, clawIds, expectedGenerations, canaryId,
+              actor: "gateway-operator", surface: "operator",
+            });
           }),
         );
       },
@@ -443,44 +401,6 @@ function readGenerationMap(value: unknown, clawIds: string[]): Record<string, nu
     result[id] = Number(generation);
   }
   return result;
-}
-
-async function reconcilePolicyTarget(
-  reconciler: CrabhelmReconciler,
-  clawId: string,
-  canary: boolean,
-): Promise<{ clawId: string; ok: boolean; canary: boolean; claw?: ClawRecord; error?: string }> {
-  try {
-    const claw = await reconciler.reconcileOne(clawId);
-    const ok = claw.observed.generation === claw.desired.generation &&
-      (claw.observed.phase === "ready" || claw.observed.phase === "disabled");
-    return {
-      clawId,
-      ok,
-      claw,
-      ...(ok ? {} : { error: `policy did not converge: ${claw.observed.message}` }),
-      canary,
-    };
-  } catch (error) {
-    return { clawId, ok: false, error: error instanceof Error ? error.message : String(error), canary };
-  }
-}
-
-async function mapConcurrent<T, R>(
-  items: T[],
-  concurrency: number,
-  operation: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (cursor < items.length) {
-      const index = cursor++;
-      results[index] = await operation(items[index] as T);
-    }
-  });
-  await Promise.all(workers);
-  return results;
 }
 
 async function safeCall<T>(call: () => Promise<T>): Promise<{ ok: true; result: T } | { ok: false; error: string }> {

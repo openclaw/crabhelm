@@ -6,6 +6,7 @@ import {
 } from "../src/clawrouter.js";
 import { clawCredentialsGeneration } from "../src/domain.js";
 import { CrabboxChildCoreProvider, RoutedChildCoreProvider } from "../src/providers.js";
+import { rollOutPolicy } from "../src/policy-rollout.js";
 import { CrabhelmReconciler } from "../src/reconciler.js";
 import { CrabhelmRegistry } from "../src/registry.js";
 import { GovernanceRegistry } from "../src/governance-registry.js";
@@ -408,72 +409,12 @@ export class CrabhelmControlPlaneService {
       if (clawIds.length > 1 && (!canaryId || !clawIds.includes(canaryId))) {
         throw new Error("a selected canaryId is required for multi-claw policy application");
       }
-      const results: Array<{ clawId: string; ok: boolean; canary: boolean; claw?: ClawRecord; error?: string }> = [];
-      if (canaryId) {
-        await this.#registry.applyPolicy(
-          policyId,
-          version,
-          [canaryId],
-          expectedGenerations,
-          actor(request),
-        );
-        const claw = await this.#reconciler.reconcileOne(canaryId);
-        const ok = claw.observed.phase === "ready" || claw.observed.phase === "disabled";
-        results.push({
-          clawId: canaryId,
-          ok,
-          canary: true,
-          claw,
-          ...(ok ? {} : { error: claw.observed.message }),
-        });
-        if (!ok) {
-          await this.#schedule();
-          return json({
-            policyId,
-            version,
-            canaryId,
-            aborted: true,
-            remainingNotApplied: clawIds.filter((id) => id !== canaryId),
-            requested: results.length,
-            succeeded: 0,
-            failed: 1,
-            results,
-          }, 207);
-        }
-      }
-      const remaining = clawIds.filter((id) => id !== canaryId);
-      if (remaining.length) {
-        await this.#registry.applyPolicy(
-          policyId,
-          version,
-          remaining,
-          expectedGenerations,
-          actor(request),
-        );
-        for (const clawId of remaining) {
-          const claw = await this.#reconciler.reconcileOne(clawId);
-          const ok = claw.observed.phase === "ready" || claw.observed.phase === "disabled";
-          results.push({
-            clawId,
-            ok,
-            canary: false,
-            claw,
-            ...(ok ? {} : { error: claw.observed.message }),
-          });
-        }
-      }
+      const outcome = await rollOutPolicy(this.#registry, this.#reconciler, {
+        policyId, version, clawIds, expectedGenerations, canaryId,
+        actor: actor(request), surface: "hosted",
+      });
       await this.#schedule();
-      const succeeded = results.filter((result) => result.ok).length;
-      return json({
-        policyId,
-        version,
-        canaryId,
-        aborted: Boolean(canaryId && results[0] && !results[0].ok),
-        requested: results.length,
-        succeeded,
-        failed: results.length - succeeded,
-        results,
-      }, succeeded === results.length ? 202 : 207);
+      return json(outcome, outcome.results.every((result) => result.ok) ? 202 : 207);
     }
     if (request.method === "POST" && url.pathname === "/api/claws") {
       this.#assertCanCreate();

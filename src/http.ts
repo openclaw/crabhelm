@@ -9,6 +9,7 @@ import type {
   GitHubMemberSource,
 } from "./github.js";
 import type { OpenClawNodeControl } from "./node-control.js";
+import { mapConcurrent, rollOutPolicy } from "./policy-rollout.js";
 import type { CrabhelmReconciler } from "./reconciler.js";
 import type { CrabhelmRegistry } from "./registry.js";
 import type { CreateClawInput, CreatePolicyInput, UpdateClawInput } from "./types.js";
@@ -132,61 +133,11 @@ export function createCrabhelmApiHandler(options: {
           throw requestError("a canaryId is required when applying a policy to multiple claws");
         }
 
-        const results: Array<{
-          clawId: string;
-          ok: boolean;
-          claw?: Awaited<ReturnType<CrabhelmReconciler["reconcileOne"]>>;
-          error?: string;
-          canary: boolean;
-        }> = [];
-        if (canaryId) {
-          await options.registry.applyPolicy(
-            policyId,
-            version,
-            [canaryId],
-            expectedGenerations,
-            "gateway-operator",
-          );
-          const canary = await reconcilePolicyTarget(options.reconciler, canaryId, true);
-          results.push(canary);
-          if (!canary.ok) {
-            sendJson(res, 207, {
-              policyId,
-              version,
-              canaryId,
-              aborted: true,
-              remainingNotApplied: clawIds.filter((id) => id !== canaryId),
-              results,
-            });
-            return true;
-          }
-        }
-        const remaining = clawIds.filter((id) => id !== canaryId);
-        if (remaining.length) {
-          await options.registry.applyPolicy(
-            policyId,
-            version,
-            remaining,
-            expectedGenerations,
-            "gateway-operator",
-          );
-          results.push(...await mapConcurrent(
-            remaining,
-            3,
-            (clawId) => reconcilePolicyTarget(options.reconciler, clawId, false),
-          ));
-        }
-        const succeeded = results.filter((result) => result.ok).length;
-        sendJson(res, succeeded === results.length ? 202 : 207, {
-          policyId,
-          version,
-          canaryId,
-          aborted: false,
-          requested: results.length,
-          succeeded,
-          failed: results.length - succeeded,
-          results,
+        const outcome = await rollOutPolicy(options.registry, options.reconciler, {
+          policyId, version, clawIds, expectedGenerations, canaryId,
+          actor: "gateway-operator", surface: "plugin-http",
         });
+        sendJson(res, outcome.results.every((result) => result.ok) ? 202 : 207, outcome);
         return true;
       }
       if (req.method === "POST" && url.pathname === `${routeRoot}/api/claws`) {
@@ -207,7 +158,7 @@ export function createCrabhelmApiHandler(options: {
         if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 50) {
           throw requestError("batch items must contain between 1 and 50 claws");
         }
-        const results = await mapConcurrent(body.items, 3, async (input) => {
+        const results = await mapConcurrent(body.items, async (input) => {
           try {
             const spec = input as CreateClawInput;
             requireTarget(options.runtime, spec.deployment?.target, options.assertCanCreate);
@@ -258,7 +209,7 @@ export function createCrabhelmApiHandler(options: {
         if (selected.some((member) => !member)) {
           throw requestError("one or more selected GitHub member ids are not in the current preview");
         }
-        const results = await mapConcurrent(selected as GitHubImportMember[], 3, async (member) => {
+        const results = await mapConcurrent(selected as GitHubImportMember[], async (member) => {
           try {
             const claw = await options.registry.create(
               githubCreateInput(member, body.options, target),
@@ -399,38 +350,6 @@ export function createCrabhelmApiHandler(options: {
   };
 }
 
-async function reconcilePolicyTarget(
-  reconciler: CrabhelmReconciler,
-  clawId: string,
-  canary: boolean,
-): Promise<{
-  clawId: string;
-  ok: boolean;
-  claw?: Awaited<ReturnType<CrabhelmReconciler["reconcileOne"]>>;
-  error?: string;
-  canary: boolean;
-}> {
-  try {
-    const claw = await reconciler.reconcileOne(clawId);
-    const ok = claw.observed.generation === claw.desired.generation &&
-      (claw.observed.phase === "ready" || claw.observed.phase === "disabled");
-    return {
-      clawId,
-      ok,
-      claw,
-      ...(ok ? {} : { error: "policy did not converge" }),
-      canary,
-    };
-  } catch {
-    return {
-      clawId,
-      ok: false,
-      error: "policy reconciliation failed",
-      canary,
-    };
-  }
-}
-
 function requirePositiveInteger(value: unknown, label: string): number {
   if (!Number.isInteger(value) || Number(value) < 1) {
     throw requestError(`${label} must be a positive integer`);
@@ -527,23 +446,6 @@ function githubCreateInput(
     access: { dmPolicy, groupPolicy },
     observability: { logLevel },
   };
-}
-
-async function mapConcurrent<T, R>(
-  items: T[],
-  concurrency: number,
-  operation: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (cursor < items.length) {
-      const index = cursor++;
-      results[index] = await operation(items[index] as T);
-    }
-  });
-  await Promise.all(workers);
-  return results;
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
