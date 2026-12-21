@@ -32,7 +32,7 @@ The current Crabbox target creates a real workspace, installs digest-pinned Open
 
 ## Deploy on Cloudflare
 
-Requirements: Node.js 22+, pnpm, Wrangler authenticated to the target Cloudflare account.
+Requirements: Node.js 22.19.0 or later, pnpm, Wrangler authenticated to the target Cloudflare account.
 
 The committed `wrangler.jsonc` is an example configuration with reserved hosts, empty identity settings, example resource names, and zero artifact digests. Copy it to the ignored `wrangler.production.jsonc`, then configure the real account, routes, bindings, variables, and release digests there. `pnpm worker:deploy` always uses that untracked production file.
 
@@ -141,7 +141,7 @@ For pull-based fleet health, set `CRABHELM_PROMETHEUS=on` and request `GET /metr
 
 ## Testing
 
-`pnpm check` runs build and type checks plus the Node, AWS adapter, and Worker test tiers. `pnpm test` runs the fast Node domain suite (`node:test`). Tests under `tests/aws/` cover AWS identity, configuration, storage, PostgreSQL state, and coordinator behavior. `pnpm test:workers` runs the Worker and both Durable Objects inside workerd via `@cloudflare/vitest-pool-workers` (`tests/workers/`), covering router host-splitting, the Access auth gate, SQLite-backed control-plane state, and the hibernatable runtime-bridge reconnect path against the real runtime.
+`pnpm check` runs build and type checks plus the Node, AWS adapter, and Worker test tiers. `pnpm test` runs the fast Node domain suite (`node:test`). Tests under `tests/aws/` cover AWS identity, configuration, storage, PostgreSQL state, and coordinator behavior. `pnpm test:workers` runs the Worker and both Durable Objects inside workerd via `@cloudflare/vitest-plugin` (`tests/workers/`), covering router host-splitting, the Access auth gate, SQLite-backed control-plane state, and the hibernatable runtime-bridge reconnect path against the real runtime.
 
 ## Safety boundaries
 

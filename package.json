@@ -31,22 +31,23 @@
     }
   },
   "devDependencies": {
-    "@aws-sdk/client-s3": "3.1188.0",
-    "@aws-sdk/client-sqs": "3.1188.0",
-    "@cloudflare/vitest-pool-workers": "0.23.0",
-    "@cloudflare/workers-types": "5.20261208.1",
-    "@types/node": "26.6.11",
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@aws-sdk/client-sqs": "3.1194.0",
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "@types/ws": "8.18.2",
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "esbuild": "0.28.2",
     "jose": "6.3.1",
     "pg": "8.23.1",
-    "tsx": "4.23.15",
-    "typebox": "1.4.8",
-    "vitest": "4.1.12",
-    "wrangler": "4.172.1",
-    "ws": "8.23.2"
+    "tsx": "4.23.16",
+    "typebox": "1.4.10",
+    "vite": "8.4.4",
+    "vitest": "5.1.2",
+    "wrangler": "4.176.0",
+    "ws": "8.23.4"
   },
   "files": [
     "dist/index.js",
@@ -56,7 +57,7 @@
     "README.md",
     "openclaw.plugin.json"
   ],
-  "packageManager": "pnpm@11.28.4",
+  "packageManager": "pnpm@11.29.1",
   "openclaw": {
     "extensions": [
       "./dist/index.js"
