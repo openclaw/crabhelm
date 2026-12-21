@@ -1,4 +1,5 @@
 import { clawCredentialsGeneration } from "./domain.js";
+import { asRecord } from "./json.js";
 import { operationalError } from "./errors.js";
 import type {
   ClawRecord,
@@ -493,12 +494,6 @@ function parseModelProviderMap(
     result[model] = provider;
   }
   return Object.fromEntries(Object.entries(result).sort(([first], [second]) => first.localeCompare(second)));
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
 }
 
 function required(value: string | undefined, name: string): string {

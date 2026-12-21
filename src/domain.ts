@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { canonicalJson } from "./json.js";
 import { requestError } from "./errors.js";
 import type {
   AccessPolicy,
@@ -534,15 +535,6 @@ export function standaloneBootstrapHashFor(
     otel: observability.otel,
   });
   return createHash("sha256").update(serialized).digest("hex");
-}
-
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-    a.localeCompare(b),
-  );
-  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
 }
 
 export function fleetSummary(records: ClawRecord[]): FleetSummary {

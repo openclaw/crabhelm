@@ -5,6 +5,7 @@ import {
   type CrabhelmRuntime,
 } from "./src/config.js";
 import { createCrabhelmApiHandler, createCrabhelmStaticHandler } from "./src/http.js";
+import { asRecord } from "./src/json.js";
 import { GitHubRestMemberSource } from "./src/github.js";
 import {
   OpenClawNodeControl,
@@ -362,12 +363,6 @@ function resolveProvider(config: CrabhelmConfig["deployment"], nodeControl: Open
     provider: new RoutedChildCoreProvider(routed),
     runtime: { mode, defaultTarget: config.defaultTarget, targets },
   };
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }
 
 function readRequiredString(value: unknown, key: string): string {

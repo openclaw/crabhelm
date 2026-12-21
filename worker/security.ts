@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { InvocationGrantClaims, PrincipalRole, RuntimeClaims, RuntimeTicketClaims, SessionClaims, TurnClaims } from "../src/governance-types.js";
+import type { InvocationGrantClaims, RuntimeClaims, RuntimeTicketClaims, SessionClaims, TurnClaims } from "../src/governance-types.js";
 
 type Claims = InvocationGrantClaims | SessionClaims | RuntimeClaims | RuntimeTicketClaims | TurnClaims;
 const encoder = new TextEncoder();
@@ -25,10 +25,6 @@ export async function verifyClaims<T extends Claims>(secret: string, token: stri
   if (claims.iss !== "crabhelm" || claims.typ !== expected.typ || claims.aud !== expected.aud || !claims.jti || !Number.isInteger(claims.iat) || !Number.isInteger(claims.exp)) throw new Error("token claims are invalid");
   if (claims.exp <= now || claims.iat > now + 30 || claims.exp - claims.iat > 86_400) throw new Error("token expired or has an invalid lifetime");
   return claims;
-}
-
-export function sessionPayload(principalId: string, roles: PrincipalRole[]) {
-  return { typ: "session" as const, aud: "crabhelm-control-plane" as const, principalId, roles };
 }
 
 async function signature(secret: string, payload: string): Promise<string> {

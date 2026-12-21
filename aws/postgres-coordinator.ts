@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import type { RuntimeClaims } from "../src/governance-types.js";
-import { slackDeliveryRetryable } from "../worker/slack-delivery.js";
+import { slackSessionId, type EnqueueTurnInput, type GrantRegistration, type RuntimeAttachment, type SlackTurnSource } from "../src/turn.js";
+import { deliveryFailed, postTurnReply } from "../worker/slack-delivery.js";
 import { signClaims, verifyClaims } from "../worker/security.js";
 import { decryptTurnPayload, encryptTurnPayload } from "../worker/turn-envelope.js";
 
@@ -21,39 +22,6 @@ const cleanupBatchSize = 100;
 const jobRetentionMs = 24 * 60 * 60 * 1000;
 const runRetentionMs = 7 * 24 * 60 * 60 * 1000;
 const encryptedTurnTokenMarker = "[encrypted]";
-
-export type GrantRegistration = {
-  invocationId: string;
-  jti: string;
-  argumentsDigest: string;
-  expiresAt: number;
-};
-
-export type SlackTurnSource = {
-  surface: "slack";
-  workspaceId: string;
-  channelId: string;
-  threadTs: string;
-};
-
-export type EnqueueTurnInput = {
-  id: string;
-  eventId: string;
-  clawId: string;
-  requesterId: string;
-  personaId: string;
-  prompt: string;
-  turnToken: string;
-  source: SlackTurnSource;
-  expiresAt: number;
-};
-
-export type RuntimeAttachment = {
-  runtimeId: string;
-  clawId: string;
-  refreshJti: string;
-  disabled?: true;
-};
 
 type SocketListener = (...arguments_: unknown[]) => void;
 
@@ -83,7 +51,7 @@ export type AwsRuntimeStatus = {
 
 type TurnPayload = { prompt: string; turnToken?: string };
 
-type JobDatabaseRow = QueryResultRow & {
+type JobRow<NumberColumn = number> = {
   id: string;
   event_id: string;
   claw_id: string;
@@ -96,37 +64,16 @@ type JobDatabaseRow = QueryResultRow & {
   response_envelope: string | null;
   delivery_status: string;
   delivery_owner: string | null;
-  delivery_claimed_at: string | number | null;
-  delivery_attempts: string | number;
-  created_at: string | number;
-  claimed_at: string | number | null;
-  completed_at: string | number | null;
-  expires_at: string | number;
+  delivery_claimed_at: NumberColumn | null;
+  delivery_attempts: NumberColumn;
+  created_at: NumberColumn;
+  claimed_at: NumberColumn | null;
+  completed_at: NumberColumn | null;
+  expires_at: NumberColumn;
   error: string | null;
 };
 
-type JobRow = {
-  id: string;
-  event_id: string;
-  claw_id: string;
-  requester_id: string;
-  persona_id: string;
-  status: string;
-  payload_envelope: string | null;
-  source_json: unknown;
-  runtime_id: string | null;
-  response_envelope: string | null;
-  delivery_status: string;
-  delivery_owner: string | null;
-  delivery_claimed_at: number | null;
-  delivery_attempts: number;
-  created_at: number;
-  claimed_at: number | null;
-  completed_at: number | null;
-  expires_at: number;
-  error: string | null;
-};
-
+type JobDatabaseRow = QueryResultRow & JobRow<number | string>;
 type CountRow = QueryResultRow & { count: string | number };
 type CoordinatorStateRow = QueryResultRow & { reset_generation: string | number };
 type CoordinatorRemovalRow = QueryResultRow & { removed_at: string | number | null };
@@ -264,7 +211,7 @@ export class AwsClawCoordinator {
           clawId: this.#clawId,
           resetGeneration: await this.#resetGeneration(),
         }));
-        if (await this.#pendingCount() > 0) {
+        if (await this.#count("pending") > 0) {
           socket.send(JSON.stringify({ type: "job.available" }));
         }
       } catch (error) {
@@ -773,7 +720,7 @@ export class AwsClawCoordinator {
         requesterId: job.requester_id,
         personaId: job.persona_id,
         turnToken: payload.turnToken,
-        sessionId: sessionId(job),
+        sessionId: slackSessionId(decodeSlackSource(job.source_json)),
       }), "utf8").toString("base64url");
       const chunks = encoded.match(/.{1,512}/gu) ?? [];
       socket.send(JSON.stringify({ type: "job.preparing", id: job.id }));
@@ -981,7 +928,7 @@ export class AwsClawCoordinator {
     console.log(JSON.stringify({ event: "runtime_completion_recorded", jobId: id, runtimeId: attachment.runtimeId, ok }));
     await this.#deliver(job);
     socket.send(JSON.stringify({ type: "job.ack", id }));
-    if (await this.#pendingCount() > 0) socket.send(JSON.stringify({ type: "job.available" }));
+    if (await this.#count("pending") > 0) socket.send(JSON.stringify({ type: "job.available" }));
   }
 
   async #failJob(job: JobRow, reason: string, now = this.#now()): Promise<boolean> {
@@ -1051,23 +998,7 @@ export class AwsClawCoordinator {
         `${job.id}:response`,
         job.response_envelope ?? "",
       );
-      const response = await this.#fetch("https://slack.com/api/chat.postMessage", {
-        method: "POST",
-        signal: AbortSignal.timeout(15_000),
-        headers: {
-          authorization: `Bearer ${this.#slackBotToken}`,
-          "content-type": "application/json; charset=utf-8",
-        },
-        body: JSON.stringify({
-          channel: source.channelId,
-          thread_ts: source.threadTs,
-          text: payload.prompt,
-          unfurl_links: false,
-          unfurl_media: false,
-        }),
-      });
-      const result = await boundedSlackResponse(response);
-      if (!response.ok || result.ok !== true) throw slackDeliveryError(response.status, result.error);
+      await postTurnReply(this.#fetch, this.#slackBotToken, source, payload.prompt);
       await this.#pool.query(
         `UPDATE ${tables.jobs}
          SET delivery_status = 'delivered', delivery_owner = NULL, delivery_claimed_at = NULL,
@@ -1077,14 +1008,7 @@ export class AwsClawCoordinator {
       );
     } catch (error) {
       const attempts = job.delivery_attempts + 1;
-      const terminal = (error instanceof SlackDeliveryError && !error.retryable) || attempts >= 5;
-      console.error(JSON.stringify({
-        event: "slack_turn_delivery_failed",
-        jobId: job.id,
-        attempt: attempts,
-        terminal,
-        error: error instanceof Error ? error.message : String(error),
-      }));
+      const terminal = deliveryFailed(job.id, attempts, error);
       await this.#pool.query(
         terminal
           ? `UPDATE ${tables.jobs}
@@ -1271,10 +1195,6 @@ export class AwsClawCoordinator {
     socket.close(4003, "runtime refresh rejected");
   }
 
-  async #pendingCount(): Promise<number> {
-    return this.#count("pending");
-  }
-
   async #count(status: string): Promise<number> {
     const result = await this.#pool.query<CountRow>(
       `SELECT COUNT(*)::text AS count FROM ${tables.jobs} WHERE claw_id = $1 AND status = $2`,
@@ -1405,31 +1325,6 @@ function decodeNullableInteger(value: unknown, label: string): number | null {
   return value === null || value === undefined ? null : decodeInteger(value, label);
 }
 
-async function boundedSlackResponse(response: Response): Promise<{ ok?: boolean; error?: string }> {
-  const length = Number(response.headers.get("content-length") ?? 0);
-  if (length > 128 * 1024) throw new Error("Slack delivery response is too large");
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > 128 * 1024) throw new Error("Slack delivery response is too large");
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes)) as { ok?: boolean; error?: string };
-  } catch {
-    throw new Error(`Slack delivery returned invalid JSON (${response.status})`);
-  }
-}
-
-class SlackDeliveryError extends Error {
-  constructor(message: string, readonly retryable: boolean) {
-    super(message);
-  }
-}
-
-function slackDeliveryError(status: number, code?: string): SlackDeliveryError {
-  return new SlackDeliveryError(
-    `Slack delivery failed: ${code ?? status}`,
-    slackDeliveryRetryable(status, code),
-  );
-}
-
 function validateAttachment(input: RuntimeAttachment, clawId: string): void {
   if (input.clawId !== clawId) throw new Error("runtime socket claw identity does not match coordinator");
   requireIdentifier(input.runtimeId, "runtime id", 500);
@@ -1507,13 +1402,6 @@ function decodeSlackSource(value: unknown): SlackTurnSource {
     channelId: record.channelId,
     threadTs: record.threadTs,
   };
-}
-
-function sessionId(job: JobRow): string {
-  const source = decodeSlackSource(job.source_json);
-  return `crabhelm-slack-${source.workspaceId}-${source.channelId}-${source.threadTs}`
-    .replace(/[^A-Za-z0-9._-]/gu, "-")
-    .slice(0, 180);
 }
 
 function socketText(value: unknown): string | ArrayBuffer {

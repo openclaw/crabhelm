@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
+import { decodeValue, encodeValue, requireKey, validateStore } from "../src/state-values.js";
 import type { StateEntry, StateStore, StateTransaction } from "../src/state.js";
 
 const table = "crabhelm_state_entries";
@@ -26,10 +27,7 @@ export class PostgresStateDatabase {
     maxEntries: number,
     options: { overflow?: "error" | "evict-oldest" } = {},
   ): StateStore<T> {
-    requireNamespace(namespace);
-    if (!Number.isInteger(maxEntries) || maxEntries < 1) {
-      throw new Error("state store maxEntries must be a positive integer");
-    }
+    validateStore(namespace, maxEntries);
 
     return {
       register: async (key, value) => {
@@ -83,7 +81,7 @@ export class PostgresStateDatabase {
             [namespace, key],
           );
           const row = result.rows[0];
-          return row ? decodeValue<T>(row.value_json, namespace, key) : undefined;
+          return row ? decodeValue<T>(row.value_json, "postgres", namespace, key) : undefined;
         });
       },
       delete: async (key) => {
@@ -106,7 +104,7 @@ export class PostgresStateDatabase {
         );
         return result.rows.map((row) => ({
           key: row.key,
-          value: decodeValue<T>(row.value_json, namespace, row.key),
+          value: decodeValue<T>(row.value_json, "postgres", namespace, row.key),
           createdAt: decodeTimestamp(row.created_at, namespace, row.key),
         } satisfies StateEntry<T>));
       }),
@@ -154,32 +152,6 @@ export class PostgresStateDatabase {
     const next = this.#tail.then(operation, operation);
     this.#tail = next.catch(() => undefined);
     return next;
-  }
-}
-
-function requireNamespace(namespace: string): void {
-  if (!/^[a-z0-9][a-z0-9_.-]{0,63}$/u.test(namespace)) {
-    throw new Error("state namespace is invalid");
-  }
-}
-
-function requireKey(key: string): void {
-  if (!key || key.length > 500) throw new Error("state key is invalid");
-}
-
-function encodeValue(value: unknown): string {
-  const encoded = JSON.stringify(value);
-  if (encoded === undefined) throw new Error("state value must be JSON-compatible");
-  return encoded;
-}
-
-function decodeValue<T>(raw: string, namespace: string, key: string): T {
-  try {
-    return structuredClone(JSON.parse(raw) as T);
-  } catch (error) {
-    throw new Error(`Crabhelm state row is invalid JSON (postgres:${namespace}:${key})`, {
-      cause: error,
-    });
   }
 }
 

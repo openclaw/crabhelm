@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { decodeValue, encodeValue, requireKey, validateStore } from "./state-values.js";
 
 export type StateEntry<T> = {
   key: string;
@@ -44,14 +45,14 @@ type StateRow = {
 };
 
 export class SqliteStateDatabase {
-  readonly #databasePath: string;
+  readonly #databaseName: string;
   readonly #database: DatabaseSync;
   readonly #transactionContext = new AsyncLocalStorage<boolean>();
   #tail: Promise<unknown> = Promise.resolve();
 
   constructor(databasePath: string) {
     if (!path.isAbsolute(databasePath)) throw new Error("state database path must be absolute");
-    this.#databasePath = databasePath;
+    this.#databaseName = path.basename(databasePath);
     this.#database = openDatabase(databasePath);
   }
 
@@ -60,12 +61,7 @@ export class SqliteStateDatabase {
     maxEntries: number,
     options: { overflow?: "error" | "evict-oldest" } = {},
   ): StateStore<T> {
-    if (!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(namespace)) {
-      throw new Error("state namespace is invalid");
-    }
-    if (!Number.isInteger(maxEntries) || maxEntries < 1) {
-      throw new Error("state store maxEntries must be a positive integer");
-    }
+    validateStore(namespace, maxEntries);
 
     const selectOne = this.#database.prepare(
       'SELECT "key", value_json, created_at FROM state_entries WHERE namespace = ? AND "key" = ?',
@@ -121,7 +117,7 @@ export class SqliteStateDatabase {
         return this.#read(() => {
           const row = selectOne.get(namespace, key) as StateRow | undefined;
           return row
-            ? decodeValue<T>(row.value_json, this.#databasePath, namespace, key)
+            ? decodeValue<T>(row.value_json, this.#databaseName, namespace, key)
             : undefined;
         });
       },
@@ -133,7 +129,7 @@ export class SqliteStateDatabase {
         this.#read(() =>
           (selectAll.all(namespace) as StateRow[]).map((row) => ({
             key: row.key,
-            value: decodeValue<T>(row.value_json, this.#databasePath, namespace, row.key),
+            value: decodeValue<T>(row.value_json, this.#databaseName, namespace, row.key),
             createdAt: row.created_at,
           })),
         ),
@@ -218,26 +214,5 @@ function inImmediateTransaction<R>(database: DatabaseSync, operation: () => R): 
       // Preserve the mutation error if SQLite already ended the transaction.
     }
     throw error;
-  }
-}
-
-function requireKey(key: string): void {
-  if (!key || key.length > 500) throw new Error("state key is invalid");
-}
-
-function encodeValue(value: unknown): string {
-  const encoded = JSON.stringify(value);
-  if (encoded === undefined) throw new Error("state value must be JSON-compatible");
-  return encoded;
-}
-
-function decodeValue<T>(raw: string, databasePath: string, namespace: string, key: string): T {
-  try {
-    return structuredClone(JSON.parse(raw) as T);
-  } catch (error) {
-    throw new Error(
-      `Crabhelm state row is invalid JSON (${path.basename(databasePath)}:${namespace}:${key})`,
-      { cause: error },
-    );
   }
 }

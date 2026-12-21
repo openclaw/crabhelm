@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
+import { asRecord } from "./json.js";
 import { childPolicyHash } from "./domain.js";
 import {
   operationalError,
   operationalErrorFromChildCode,
   type CrabhelmOperationalErrorCode,
 } from "./errors.js";
-import type { ChildOperationalProbes, ClawRecord, ParentControlLink } from "./types.js";
+import type { ChildNodeEvidence, ChildOperationalProbes, ClawRecord, DrainResult, RevokeControlResult } from "./types.js";
 
 export const childStatusCommand = "crabhelm.child.status" as const;
 export const childApplyCommand = "crabhelm.child.apply" as const;
@@ -290,17 +291,6 @@ async function boundNodePolicy(context: {
   return context.invokeNode();
 }
 
-export type ChildNodeEvidence = {
-  status: "pending" | "paired";
-  message: string;
-  controlLink?: ParentControlLink;
-  gatewayReady?: boolean;
-  gatewayVersion?: string;
-  configHash?: string;
-  ingressDisabled?: boolean;
-  probes?: ChildOperationalProbes;
-};
-
 export type ChildPairingRequest = {
   code: string;
   id: string;
@@ -484,12 +474,7 @@ export class OpenClawNodeControl {
     return this.#evidence(node.nodeId, status, "Child channel ingress disabled and verified");
   }
 
-  async drain(claw: ClawRecord): Promise<{
-    drained: boolean;
-    activeRuns: number;
-    checkedAt: string;
-    message: string;
-  }> {
+  async drain(claw: ClawRecord): Promise<DrainResult> {
     const node = await this.#requireConnectedNode(claw, childDrainCommand);
     const response = await this.#nodes.invoke({
       nodeId: node.nodeId,
@@ -528,12 +513,7 @@ export class OpenClawNodeControl {
     };
   }
 
-  async revokePairing(claw: ClawRecord): Promise<{
-    removedPairedDevice: boolean;
-    rejectedPendingRequest: boolean;
-    alreadyAbsent: boolean;
-    message: string;
-  }> {
+  async revokePairing(claw: ClawRecord): Promise<RevokeControlResult> {
     const expectedNodeId = claw.observed.controlLink.nodeId ?? childNodeId(claw.id);
     const expectedDisplayName = childNodeDisplayName(claw.id);
     const before = parseNativeDevicePairingList(
@@ -1722,10 +1702,4 @@ function ensureRecord(parent: Record<string, unknown>, key: string): Record<stri
   const next: Record<string, unknown> = {};
   parent[key] = next;
   return next;
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }

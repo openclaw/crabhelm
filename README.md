@@ -1,21 +1,15 @@
 # Crabhelm
 
-Identity-aware control plane for independently deployed OpenClaw teammates, deployable on Cloudflare or AWS.
+Crabhelm manages independently deployed OpenClaw teammates. Each agent has its own Gateway, state, credentials, sessions and OS identity. Deployment adapters create isolated machines on administrator-approved targets. The production adapter uses Crabbox.
 
-Each Crabhelm installation selects one control-plane backend. The reference Cloudflare deployment uses Workers, Durable Objects, R2, and Queues. The AWS deployment uses a singleton ECS/Fargate service behind an Application Load Balancer, PostgreSQL on RDS, private S3 buckets, and SQS. Both expose the same fleet, governance, bootstrap, runtime, and audit contracts. They are alternative installations, not active-active replicas of one fleet, and must not share state or signing material.
-
-Deployment adapters create isolated agent machines wherever an administrator configures them; the first production adapter uses Crabbox.
-
-No inbound tunnel or permanent parent VM is required. The control-plane service calls provider APIs outbound, and every agent keeps its own OpenClaw Gateway, state root, credentials, sessions, memory, and OS identity.
-
-The execution plane separates requester, persona, and actor; governs skills and tool capabilities; issues signed one-time invocation grants; keeps durable OAuth credentials in an encrypted private object-store vault; requires argument-bound confirmation for external writes; delivers managed identity and skills read-only; and records identity-complete audit evidence through the selected backend's queue and archive. The first controlled provider wrapper supports bounded GitHub repository/issue reads and confirmed issue comments.
+Agents connect outbound over HTTPS and WebSockets. The control plane distinguishes the requester, the persona handling the work and the actor whose authority a tool uses. It issues one-time invocation grants, requires confirmation bound to the arguments of external writes, and records audit metadata.
 
 ## Production backends
 
 - Cloudflare (reference): Worker ingress, organization and per-claw Durable Objects, private R2, Queue-backed audit export, and Cloudflare Access.
 - AWS: one long-lived ECS/Fargate task, ALB OIDC for the console, native ALB WebSockets for the runtime host, PostgreSQL on RDS, private S3, and SQS-backed audit export.
 
-The AWS service intentionally runs one task until distributed coordinator ownership exists. Deploy Cloudflare and AWS as separate fleets; active-active operation or a shared control-plane database is unsupported.
+Choose one backend per fleet. The AWS service runs a single task until coordinators support distributed ownership. Separate installations must use separate state and signing material.
 
 Common production properties:
 
@@ -28,7 +22,7 @@ Common production properties:
 - Provider delegation: GitHub OAuth grants stay encrypted in the private object-store vault and are used only by the governed wrapper
 - Agent bootstrap: deterministic per-agent HMAC token, short private object-store delivery path, outbound HTTPS/WSS only
 
-The current Crabbox target creates a real workspace, installs digest-pinned OpenClaw and Crabhelm artifacts, starts a loopback Gateway, runs a real model challenge, then starts the outbound runtime bridge. A claw reports ready only after the exact inference response and bridge launch succeed. Simulator code remains for tests and local domain development; production never selects it.
+Crabbox installs digest-pinned OpenClaw and Crabhelm artifacts in each workspace. A claw reports ready after its loopback Gateway returns the exact expected model response and the outbound runtime bridge starts.
 
 ## Deploy on Cloudflare
 

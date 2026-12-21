@@ -1,11 +1,9 @@
 import {
   DeleteMessageBatchCommand,
   ReceiveMessageCommand,
-  type Message,
   type SQSClient,
 } from "@aws-sdk/client-sqs";
-import { archiveAuditBatch } from "./sqs-queue.js";
-import type { AuditArchive } from "../src/audit-archive.js";
+import { archiveAuditEvent, type AuditArchive } from "../src/audit-archive.js";
 
 export type AuditPollerOptions = {
   waitTimeSeconds?: number;
@@ -96,13 +94,15 @@ export class AuditQueuePoller {
     const messages = response.Messages ?? [];
     if (messages.length === 0) return { received: 0, deleted: 0, retained: 0 };
 
-    const records = messages.map((message, index) => ({
-      messageId: entryId(index),
-      body: message.Body ?? "",
+    // A malformed message or failed archive stays on the queue for redrive.
+    const archived = await Promise.allSettled(messages.map(async (message) => {
+      await archiveAuditEvent(JSON.parse(message.Body ?? ""), this.#archive);
     }));
-    const archived = await archiveAuditBatch({ Records: records }, this.#archive);
-    const retained = new Set(archived.batchItemFailures.map((failure) => failure.itemIdentifier));
-    const deletions = deletionEntries(messages, retained);
+    const deletions = messages.flatMap(({ ReceiptHandle }, index) =>
+      ReceiptHandle && archived[index].status === "fulfilled"
+        ? [{ Id: `message-${index}`, ReceiptHandle }]
+        : [],
+    );
     if (deletions.length === 0) {
       return { received: messages.length, deleted: 0, retained: messages.length };
     }
@@ -142,21 +142,6 @@ export class AuditQueuePoller {
       // Error reporting must not stop queue consumption.
     }
   }
-}
-
-function deletionEntries(
-  messages: Message[],
-  retained: ReadonlySet<string>,
-): Array<{ Id: string; ReceiptHandle: string }> {
-  return messages.flatMap((message, index) => {
-    const id = entryId(index);
-    if (retained.has(id) || !message.ReceiptHandle) return [];
-    return [{ Id: id, ReceiptHandle: message.ReceiptHandle }];
-  });
-}
-
-function entryId(index: number): string {
-  return `message-${index}`;
 }
 
 function boundedInteger(value: number, minimum: number, maximum: number, label: string): number {

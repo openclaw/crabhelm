@@ -99,17 +99,17 @@ async function main() {
       const result = verifyObservedImagePublicationTarget(
         profile,
         rendered,
-        await readBoundedJson(
+        await readJson(
           requireOption(options, "repository-response"),
           "ECR repository response",
           1024 * 1024,
         ),
-        await readBoundedJson(
+        await readJson(
           requireOption(options, "registry-scan-response"),
           "ECR registry scan configuration",
           1024 * 1024,
         ),
-        await readBoundedJson(
+        await readJson(
           requireOption(options, "repository-scan-response"),
           "ECR repository scan configuration",
           1024 * 1024,
@@ -133,12 +133,12 @@ async function main() {
       const publication = finalizeImagePublication(
         profile,
         target,
-        await readBoundedJson(
+        await readJson(
           requireOption(options, "build-metadata"),
           "BuildKit metadata",
           2 * 1024 * 1024,
         ),
-        await readBoundedJson(
+        await readJson(
           requireOption(options, "ecr-image"),
           "ECR image description",
           2 * 1024 * 1024,
@@ -182,12 +182,13 @@ async function main() {
     }
     case "image-manifest-kind":
     case "image-selected-digest":
-    case "image-config-digest": {
+    case "image-config-digest":
+    case "verify-image-manifest": {
       const rendered = await readJson(
         requireOption(options, "rendered"),
         "rendered FakeCo deployment",
       );
-      const response = await readBoundedJson(
+      const response = await readJson(
         requireOption(options, "ecr-response"),
         "ECR image manifest response",
         6 * 1024 * 1024,
@@ -205,36 +206,16 @@ async function main() {
         ? inspection
         : inspectEcrIndexChild(
             inspection,
-            await readBoundedJson(
+            await readJson(
               requireOption(options, "child-ecr-response"),
               "ECR child image manifest response",
               6 * 1024 * 1024,
             ),
           );
-      process.stdout.write(configInspection.configDigest);
-      return;
-    }
-    case "verify-image-manifest": {
-      const rendered = await readJson(
-        requireOption(options, "rendered"),
-        "rendered FakeCo deployment",
-      );
-      const response = await readBoundedJson(
-        requireOption(options, "ecr-response"),
-        "ECR image manifest response",
-        6 * 1024 * 1024,
-      );
-      const inspection = inspectEcrManifest(profile, rendered, response);
-      const configInspection = inspection.kind === "single"
-        ? inspection
-        : inspectEcrIndexChild(
-            inspection,
-            await readBoundedJson(
-              requireOption(options, "child-ecr-response"),
-              "ECR child image manifest response",
-              6 * 1024 * 1024,
-            ),
-          );
+      if (command === "image-config-digest") {
+        process.stdout.write(configInspection.configDigest);
+        return;
+      }
       const result = verifyImageConfig(
         configInspection,
         await readBoundedJsonDocument(
@@ -268,7 +249,7 @@ async function main() {
         profile,
         publication,
         requireOption(options, "scan-digest"),
-        await readBoundedJson(
+        await readJson(
           requireOption(options, "scan-findings"),
           "ECR image scan findings",
           20 * 1024 * 1024,
@@ -291,7 +272,7 @@ async function main() {
         publication,
         platformProof,
         requireOption(options, "scan-digest"),
-        await readBoundedJson(
+        await readJson(
           requireOption(options, "scan-findings"),
           "ECR image scan findings",
           20 * 1024 * 1024,
@@ -332,7 +313,7 @@ async function main() {
         "reviewed CloudFormation template",
         2 * 1024 * 1024,
       );
-      const liveTemplateResponse = await readBoundedJson(
+      const liveTemplateResponse = await readJson(
         requireOption(options, "live-template-response"),
         "live CloudFormation template response",
         2 * 1024 * 1024,
@@ -1762,34 +1743,23 @@ function requirePhase(value) {
   return value;
 }
 
-async function readJson(filePath, label) {
-  let text;
-  try {
-    text = await readFile(filePath, "utf8");
-  } catch (error) {
-    throw new Error(`${label} could not be read: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error(`${label} is not valid JSON`);
-  }
-}
-
-async function readBoundedJson(filePath, label, maximumBytes) {
-  return (await readBoundedJsonDocument(filePath, label, maximumBytes)).value;
-}
-
-async function readBoundedJsonDocument(filePath, label, maximumBytes) {
+async function readBytes(filePath, label, maximumBytes) {
   let bytes;
   try {
     bytes = await readFile(filePath);
   } catch (error) {
     throw new Error(`${label} could not be read: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (bytes.byteLength > maximumBytes) {
-    throw new Error(`${label} exceeds its size limit`);
-  }
+  if (bytes.byteLength > maximumBytes) throw new Error(`${label} exceeds its size limit`);
+  return bytes;
+}
+
+async function readJson(filePath, label, maximumBytes = Infinity) {
+  return (await readBoundedJsonDocument(filePath, label, maximumBytes)).value;
+}
+
+async function readBoundedJsonDocument(filePath, label, maximumBytes) {
+  const bytes = await readBytes(filePath, label, maximumBytes);
   try {
     return { bytes, value: JSON.parse(bytes.toString("utf8")) };
   } catch {
@@ -1798,15 +1768,7 @@ async function readBoundedJsonDocument(filePath, label, maximumBytes) {
 }
 
 async function readBoundedText(filePath, label, maximumBytes) {
-  let bytes;
-  try {
-    bytes = await readFile(filePath);
-  } catch (error) {
-    throw new Error(`${label} could not be read: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  if (bytes.byteLength > maximumBytes) {
-    throw new Error(`${label} exceeds its size limit`);
-  }
+  const bytes = await readBytes(filePath, label, maximumBytes);
   const value = bytes.toString("utf8");
   if (value.includes("\ufffd")) throw new Error(`${label} is not valid UTF-8 text`);
   return value;

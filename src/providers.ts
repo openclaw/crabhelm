@@ -1,39 +1,20 @@
 import { createHash } from "node:crypto";
+import { asRecord } from "./json.js";
 import { childPolicyHash } from "./domain.js";
 import { CrabhelmOperationalError, operationalError } from "./errors.js";
 import type {
-  ChildOperationalProbes,
+  ChildNodeEvidence,
   ClawRecord,
   DisableResult,
   DrainResult,
   InspectResult,
-  ParentControlLink,
   ProvisionResult,
   RevokeControlResult,
 } from "./types.js";
 
-type OpenClawNodeControl = {
-  inspect(
-    claw: ClawRecord,
-    options?: { reconcileDesired?: boolean },
-  ): Promise<{
-    status: "pending" | "paired";
-    message: string;
-    controlLink?: ParentControlLink;
-    gatewayReady?: boolean;
-    gatewayVersion?: string;
-    configHash?: string;
-    ingressDisabled?: boolean;
-    probes?: ChildOperationalProbes;
-  }>;
-  disable(claw: ClawRecord): Promise<{
-    status: "pending" | "paired";
-    message: string;
-    controlLink?: ParentControlLink;
-    gatewayReady?: boolean;
-    configHash?: string;
-    ingressDisabled?: boolean;
-  }>;
+type NodeControl = {
+  inspect(claw: ClawRecord, options?: { reconcileDesired?: boolean }): Promise<ChildNodeEvidence>;
+  disable(claw: ClawRecord): Promise<ChildNodeEvidence>;
   drain(claw: ClawRecord): Promise<DrainResult>;
   revokePairing(claw: ClawRecord): Promise<RevokeControlResult>;
 };
@@ -137,7 +118,7 @@ export class SimulatorChildCoreProvider implements ChildCoreProvider {
       return { absent: true };
     }
     return {
-      phase: claw.desired.enabled ? "ready" : "ready",
+      phase: "ready",
       health: "healthy",
       message: "Child Gateway healthy; desired state converged",
       lifecycle: claw.observed.lifecycle,
@@ -194,7 +175,7 @@ export type CrabboxProviderOptions = {
   profile: string;
   ttlSeconds: number;
   idleTimeoutSeconds: number;
-  nodeControl?: OpenClawNodeControl;
+  nodeControl?: NodeControl;
   workspaceBootstrap?: {
     command(claw: ClawRecord): Promise<string>;
     inspect(
@@ -726,12 +707,6 @@ async function readBody(response: Response): Promise<unknown> {
   } catch {
     return { message: text.slice(0, 500) };
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }
 
 function readString(value: Record<string, unknown>, key: string): string | undefined {
