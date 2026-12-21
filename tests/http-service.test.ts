@@ -4,6 +4,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { CrabboxChildCoreProvider, SimulatorChildCoreProvider } from "../src/providers.js";
+import { CrabhelmReconciler } from "../src/reconciler.js";
+import { CrabhelmRegistry } from "../src/registry.js";
+import type { ClawRecord } from "../src/types.js";
 import type { SessionClaims } from "../src/governance-types.js";
 import { createMemoryStateStore, type StateStore } from "../src/state.js";
 import {
@@ -189,6 +193,62 @@ test("Slack mode preserves the missing default and fails closed on invalid value
     assert.equal(slackIngressEnabled(env), false, mode);
     assert.equal(slackIntegrationConfigured(env), false, mode);
   }
+});
+
+test("a concurrent canary change cannot roll a policy out on stale readiness", async (t) => {
+  const database = memoryStateDatabase();
+  const registry = new CrabhelmRegistry(
+    database.store("claws-v1", 10_000),
+    database.store("audit-v1", 50_000),
+    { policies: database.store("policies-v1", 1_000) },
+  );
+  const simulator = new SimulatorChildCoreProvider();
+  const reconciler = new CrabhelmReconciler(registry, simulator);
+  const [canary, other] = await Promise.all(["Canary", "Other"].map(async (name) => {
+    const claw = await registry.create({
+      name,
+      owner: { subject: name, label: name, source: "manual" },
+      deployment: { target: "portable", region: "test-region-1" },
+    }, "operator");
+    return reconciler.reconcileOne(claw.id);
+  }));
+  const policy = await registry.createPolicy({
+    name: "Rollout",
+    spec: {
+      inference: { model: "openai/gpt-5.5", fallbackModels: [] },
+      slackEnabled: false,
+      access: { dmPolicy: "pairing", groupPolicy: "allowlist" },
+      observability: { logLevel: "warn" },
+    },
+  }, "operator");
+  t.mock.method(CrabboxChildCoreProvider.prototype, "inspect", async (claw: ClawRecord) => {
+    // Force a revision conflict after the policy write and before observation.
+    if (claw.id === canary.id) await registry.update(claw.id, { name: "Changed" }, "operator");
+    return simulator.inspect(claw);
+  });
+  const service: CrabhelmControlPlaneService = new CrabhelmControlPlaneService(database, fakeEnv(() => service), {
+    async schedule() {},
+    restart() { throw new Error("unexpected restart"); },
+  });
+  const response = await service.fetch(new Request(`https://crabhelm.internal/api/policies/${policy.id}/apply`, {
+    method: "POST",
+    headers: { "x-crabhelm-roles": "administrator" },
+    body: JSON.stringify({
+      version: 1,
+      clawIds: [canary.id, other.id],
+      canaryId: canary.id,
+      expectedGenerations: { [canary.id]: canary.desired.generation, [other.id]: other.desired.generation },
+    }),
+  }));
+  const current = await registry.get(canary.id);
+  assert.equal(current.desired.name, "Changed");
+  assert.equal(current.observed.phase, "ready");
+  assert.notEqual(current.desired.generation, current.observed.generation);
+  assert.equal(response.status, 207);
+  const result = await response.json() as { aborted: boolean; remainingNotApplied: string[] };
+  assert.equal(result.aborted, true);
+  assert.deepEqual(result.remainingNotApplied, [other.id]);
+  assert.deepEqual((await registry.get(other.id)).desired, other.desired);
 });
 
 test("portable HTTP and control-plane services persist policy state across reconstruction", async () => {

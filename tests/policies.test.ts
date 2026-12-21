@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { createCrabhelmApiHandler } from "../src/http.js";
 import { SimulatorChildCoreProvider } from "../src/providers.js";
+import { rollOutPolicy } from "../src/policy-rollout.js";
 import { CrabhelmReconciler } from "../src/reconciler.js";
 import { CrabhelmRegistry } from "../src/registry.js";
 import { createMemoryStateStore } from "../src/state.js";
@@ -203,5 +204,30 @@ test("policy API requires and verifies a converged canary before applying the re
     await new Promise<void>((resolve, reject) =>
       server.close((error) => error ? reject(error) : resolve()),
     );
+  }
+});
+
+test("a failed canary stops both plugin surfaces and keeps internal errors out of HTTP", async (t) => {
+  const registry = createRegistry();
+  const reconciler = new CrabhelmReconciler(registry, new SimulatorChildCoreProvider());
+  t.mock.method(reconciler, "reconcileOne", async () => { throw new Error("provider detail"); });
+  const policy = await registry.createPolicy({ name: "Fleet", spec: policySpec }, "operator");
+  for (const surface of ["plugin-http", "operator"] as const) {
+    const [canary, other] = await Promise.all(["canary", "other"].map((kind) => registry.create({
+      name: `${surface}-${kind}`,
+      owner: { subject: "manual:test", label: "Test", source: "manual" },
+    }, "operator")));
+    const result = await rollOutPolicy(registry, reconciler, {
+      policyId: policy.id, version: 1, actor: "operator", surface,
+      clawIds: [other.id, canary.id], canaryId: canary.id,
+      expectedGenerations: { [canary.id]: canary.desired.generation, [other.id]: other.desired.generation },
+    });
+    assert.equal(result.aborted, true);
+    assert.deepEqual(result.remainingNotApplied, [other.id]);
+    assert.deepEqual(result.results, [{
+      clawId: canary.id, ok: false, canary: true,
+      error: surface === "plugin-http" ? "policy reconciliation failed" : "provider detail",
+    }]);
+    assert.deepEqual((await registry.get(other.id)).desired, other.desired);
   }
 });

@@ -85,7 +85,7 @@ Readiness probes and managed services use the exact Node executable recorded by 
 
 ## Policies
 
-Policies are immutable versions of managed fields: primary/fallback inference models, Slack enabled state, native DM/group policy, and child log level. Preview is generation-fenced. Multi-claw rollout requires an explicit canary; an unconverged canary stops the remainder. Applying an older version is rollback.
+Policies are immutable versions of managed fields: primary/fallback inference models, Slack enabled state, native DM/group policy, and child log level. Preview is generation-fenced. Multi-claw rollout requires an explicit canary. The remaining claws stay unchanged unless the canary reports ready or disabled for the generation applied by this rollout. If a concurrent edit changes that generation, preview the policy again before retrying. Applying an older version is rollback.
 
 Credentials, OAuth state, pairing, sessions, memory, and agent directories are outside managed policy.
 

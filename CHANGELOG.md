@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop policy rollout when the canary still reports readiness for an earlier generation or a concurrent edit supersedes the applied policy.
+
 - Update the AWS and WebSocket clients and the Worker test toolchain. The new Miniflare dependency pins pull in the patched semver 7.8.6 through sharp.
 - Bound automatic pong replies from stalled authenticated AWS runtime peers with ws 8.23.2; verify that flooding closes the peer while the listener remains available. Refresh compatible dependencies and CI actions while retaining Worker security overrides. Thanks @SebTardif (#46).
 - Require active workspace lifecycle evidence before child readiness and clear stale stored readiness when a workspace becomes inactive. Thanks @valkyriweb.

@@ -3,10 +3,10 @@ import { Type } from "typebox";
 import type { CrabhelmRuntime } from "./config.js";
 import type { GitHubImportQuery, GitHubMemberSource } from "./github.js";
 import type { OpenClawNodeControl } from "./node-control.js";
+import { mapConcurrent, rollOutPolicy } from "./policy-rollout.js";
 import type { CrabhelmReconciler } from "./reconciler.js";
 import type { CrabhelmRegistry } from "./registry.js";
 import type {
-  ClawRecord,
   CreateClawInput,
   ManagedPolicySpec,
   OwnerRef,
@@ -253,7 +253,7 @@ export function createCrabhelmTool(options: {
           if (selected.length !== ids.length) {
             throw new Error("one or more selected GitHub member ids are not in the current preview");
           }
-          const results = await mapConcurrent(selected, 3, async (member) => {
+          const results = await mapConcurrent(selected, async (member) => {
             try {
               const claw = await options.registry.create(
                 {
@@ -330,53 +330,10 @@ export function createCrabhelmTool(options: {
           if (clawIds.length > 1 && !canaryId) {
             throw new Error("canary_id is required when applying a policy to multiple claws");
           }
-          const results: Array<{ clawId: string; ok: boolean; canary: boolean; claw?: ClawRecord; error?: string }> = [];
-          if (canaryId) {
-            await options.registry.applyPolicy(
-              policyId,
-              version,
-              [canaryId],
-              expectedGenerations,
-              "parent-core-agent",
-            );
-            const canary = await reconcilePolicyTarget(options.reconciler, canaryId, true);
-            results.push(canary);
-            if (!canary.ok) {
-              return jsonResult({
-                policyId,
-                version,
-                canaryId,
-                aborted: true,
-                remainingNotApplied: clawIds.filter((id) => id !== canaryId),
-                results,
-              });
-            }
-          }
-          const remaining = clawIds.filter((id) => id !== canaryId);
-          if (remaining.length) {
-            await options.registry.applyPolicy(
-              policyId,
-              version,
-              remaining,
-              expectedGenerations,
-              "parent-core-agent",
-            );
-            results.push(...await mapConcurrent(
-              remaining,
-              3,
-              (clawId) => reconcilePolicyTarget(options.reconciler, clawId, false),
-            ));
-          }
-          return jsonResult({
-            policyId,
-            version,
-            canaryId,
-            aborted: false,
-            requested: results.length,
-            succeeded: results.filter((result) => result.ok).length,
-            failed: results.filter((result) => !result.ok).length,
-            results,
-          });
+          return jsonResult(await rollOutPolicy(options.registry, options.reconciler, {
+            policyId, version, clawIds, expectedGenerations, canaryId,
+            actor: "parent-core-agent", surface: "operator",
+          }));
         }
       }
     },
@@ -446,27 +403,6 @@ function requireClawIds(value: unknown): string[] {
   return ids;
 }
 
-async function reconcilePolicyTarget(
-  reconciler: CrabhelmReconciler,
-  clawId: string,
-  canary: boolean,
-): Promise<{ clawId: string; ok: boolean; canary: boolean; claw?: ClawRecord; error?: string }> {
-  try {
-    const claw = await reconciler.reconcileOne(clawId);
-    const ok = claw.observed.generation === claw.desired.generation &&
-      (claw.observed.phase === "ready" || claw.observed.phase === "disabled");
-    return {
-      clawId,
-      ok,
-      claw,
-      ...(ok ? {} : { error: `policy did not converge: ${claw.observed.message}` }),
-      canary,
-    };
-  } catch (error) {
-    return { clawId, ok: false, error: error instanceof Error ? error.message : String(error), canary };
-  }
-}
-
 function githubQuery(params: ToolParams): GitHubImportQuery {
   const organization = requireString(params.organization, "organization");
   if (params.github_scope === "team") {
@@ -498,23 +434,6 @@ function githubQuery(params: ToolParams): GitHubImportQuery {
     throw new Error("github_role must be all, admin, or member for an organization");
   }
   return { scope: "organization", organization, ...(role ? { role } : {}) };
-}
-
-async function mapConcurrent<T, R>(
-  items: T[],
-  concurrency: number,
-  operation: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let cursor = 0;
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (cursor < items.length) {
-      const index = cursor++;
-      results[index] = await operation(items[index] as T);
-    }
-  });
-  await Promise.all(workers);
-  return results;
 }
 
 function requireId(params: ToolParams): string {
