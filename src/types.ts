@@ -335,6 +335,17 @@ export type FleetSummary = {
   drifted: number;
 };
 
+export type ChildNodeEvidence = {
+  status: "pending" | "paired";
+  message: string;
+  controlLink?: ParentControlLink;
+  gatewayReady?: boolean;
+  gatewayVersion?: string;
+  configHash?: string;
+  ingressDisabled?: boolean;
+  probes?: ChildOperationalProbes;
+};
+
 export type ProvisionResult = {
   phase: "enrolling" | "ready" | "attention";
   message: string;

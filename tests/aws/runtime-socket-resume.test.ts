@@ -3,7 +3,7 @@ import type { AddressInfo, Socket } from "node:net";
 import test from "node:test";
 import type { Pool } from "pg";
 import WebSocket, { WebSocketServer } from "ws";
-import { loadAwsConfig, type AwsConfig } from "../../aws/config.js";
+import { loadAwsConfig } from "../../aws/config.js";
 import {
   AwsCoordinatorDirectory,
   MAX_PENDING_RUNTIME_FRAMES,

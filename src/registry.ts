@@ -10,6 +10,7 @@ import {
   setClawEnabled,
   updateClawRecord,
 } from "./domain.js";
+import { canonicalJson } from "./json.js";
 import { requestError } from "./errors.js";
 import type { StateStore, StateTransaction } from "./state.js";
 import type {
@@ -579,13 +580,4 @@ function assertPolicyTargetMutable(claw: ClawRecord): void {
   if (claw.observed.phase === "deleted" || claw.observed.phase === "deleting" || claw.observed.deletion) {
     throw requestError(`cannot apply policy to deleting or deleted claw ${claw.desired.name}`);
   }
-}
-
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-    a.localeCompare(b),
-  );
-  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
 }

@@ -1,3 +1,4 @@
+import { asRecord } from "./json.js";
 import { requestError } from "./errors.js";
 
 export type GitHubImportQuery =
@@ -211,12 +212,6 @@ async function readJson(response: Response): Promise<unknown> {
 function safeMessage(value: unknown): string {
   const message = asRecord(value).message;
   return typeof message === "string" && message.trim() ? message.trim().slice(0, 300) : "request failed";
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
 }
 
 function isLoopback(hostname: string): boolean {

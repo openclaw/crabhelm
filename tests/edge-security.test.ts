@@ -3,7 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import test from "node:test";
 import { slackIdentity } from "../src/slack-identity.js";
 import { verifySlackRequest } from "../worker/slack-signature.js";
-import { slackDeliveryRetryable } from "../worker/slack-delivery.js";
+import { deliveryFailed, postTurnReply, slackDeliveryRetryable } from "../worker/slack-delivery.js";
 import { decryptTurnPayload, encryptTurnPayload } from "../worker/turn-envelope.js";
 
 test("Slack request verification binds body, timestamp, and signing secret", async () => {
@@ -38,6 +38,19 @@ test("Slack delivery retry policy terminates permanent errors", () => {
   assert.equal(slackDeliveryRetryable(401, "invalid_auth"), false);
 });
 
-// Runtime reconnect behaviour (stale socket evicted with close 4001 instead of
-// rejecting the new bridge) is verified against the real Durable Object in
-// workerd — see tests/workers/runtime-reconnect.test.ts.
+test("turn replies preserve thread routing and stop retrying permanent Slack errors", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const source = { surface: "slack" as const, workspaceId: "T1", channelId: "C2", threadTs: "3.4" };
+  const send: typeof fetch = async (_url, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      channel: "C2", thread_ts: "3.4", text: "reply", unfurl_links: false, unfurl_media: false,
+    });
+    return Response.json({ ok: false, error: "channel_not_found" });
+  };
+  await assert.rejects(postTurnReply(send, "test", source, "reply"), (error) => {
+    assert.match(String(error), /channel_not_found/);
+    return deliveryFailed("job", 1, error);
+  });
+  assert.equal(deliveryFailed("job", 4, new Error("timeout")), false);
+  assert.equal(deliveryFailed("job", 5, new Error("timeout")), true);
+});

@@ -1,3 +1,5 @@
+import { asRecord } from "./json.js";
+
 export type DeploymentTargetConfig = {
   id: string;
   label: string;
@@ -49,12 +51,6 @@ export type CrabhelmConfig = {
   };
 };
 
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
 function integer(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max
     ? value
@@ -62,9 +58,9 @@ function integer(value: unknown, fallback: number, min: number, max: number): nu
 }
 
 export function resolveCrabhelmConfig(value: unknown): CrabhelmConfig {
-  const root = record(value);
-  const deployment = record(root.deployment);
-  const github = record(root.github);
+  const root = asRecord(value);
+  const deployment = asRecord(root.deployment);
+  const github = asRecord(root.github);
   return {
     mode: root.mode === "child" ? "child" : "parent",
     ...(typeof root.childId === "string" && root.childId.trim()
@@ -89,7 +85,7 @@ export function resolveCrabhelmConfig(value: unknown): CrabhelmConfig {
 function resolveDeployment(value: Record<string, unknown>): CrabhelmConfig["deployment"] {
   const rawTargets = Array.isArray(value.targets) ? value.targets : [];
   const targets = rawTargets.length
-    ? rawTargets.map((target, index) => resolveTarget(record(target), index))
+    ? rawTargets.map((target, index) => resolveTarget(asRecord(target), index))
     : [resolveTarget({}, 0)];
   const ids = new Set<string>();
   for (const target of targets) {

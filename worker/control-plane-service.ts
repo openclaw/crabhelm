@@ -6,6 +6,7 @@ import {
 } from "../src/clawrouter.js";
 import { clawCredentialsGeneration } from "../src/domain.js";
 import { CrabboxChildCoreProvider, RoutedChildCoreProvider } from "../src/providers.js";
+import { asRecord } from "../src/json.js";
 import { rollOutPolicy } from "../src/policy-rollout.js";
 import { CrabhelmReconciler } from "../src/reconciler.js";
 import { CrabhelmRegistry } from "../src/registry.js";
@@ -389,7 +390,7 @@ export class CrabhelmControlPlaneService {
     if (request.method === "POST" && policyMatch) {
       const policyId = decodeURIComponent(policyMatch[1] ?? "");
       const action = policyMatch[2];
-      const body = record(await readJson(request));
+      const body = asRecord(await readJson(request));
       if (action === "versions") {
         return json(await this.#registry.addPolicyVersion(
           policyId,
@@ -429,7 +430,7 @@ export class CrabhelmControlPlaneService {
     }
     if (request.method === "POST" && url.pathname === "/api/claws/batch") {
       this.#assertCanCreate();
-      const items = record(await readJson(request)).items;
+      const items = asRecord(await readJson(request)).items;
       if (!Array.isArray(items) || items.length < 1 || items.length > 50) {
         throw new Error("batch items must contain between 1 and 50 claws");
       }
@@ -509,7 +510,7 @@ export class CrabhelmControlPlaneService {
       return json(await this.#reconciler.reconcileOne(claw.id), 202);
     }
     if (request.method === "DELETE" && !action) {
-      const body = record(await readJson(request));
+      const body = asRecord(await readJson(request));
       const claw = await this.#registry.requestRemoval(
         id,
         actor(request),
@@ -571,12 +572,6 @@ async function readJson(request: Request): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-}
-
 function positiveInteger(value: unknown, label: string): number {
   if (!Number.isInteger(value) || Number(value) < 1) throw new Error(`${label} must be positive`);
   return Number(value);
@@ -594,7 +589,7 @@ function clawIdsFrom(value: unknown): string[] {
 }
 
 function generationMap(value: unknown, ids: string[]): Record<string, number> {
-  const input = record(value);
+  const input = asRecord(value);
   return Object.fromEntries(ids.map((id) => {
     const generation = input[id];
     if (!Number.isInteger(generation) || Number(generation) < 0) {

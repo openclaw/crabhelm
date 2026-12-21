@@ -8,6 +8,7 @@ import type {
   GitHubImportQuery,
   GitHubMemberSource,
 } from "./github.js";
+import { asRecord } from "./json.js";
 import type { OpenClawNodeControl } from "./node-control.js";
 import { mapConcurrent, rollOutPolicy } from "./policy-rollout.js";
 import type { CrabhelmReconciler } from "./reconciler.js";
@@ -470,12 +471,6 @@ function parseUrl(value?: string): URL | undefined {
   } catch {
     return undefined;
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
 }
 
 function requireString(value: unknown, label: string): string {

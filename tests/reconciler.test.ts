@@ -191,7 +191,7 @@ test("enabled claws replace an expired provider resource", async () => {
   let absent = false;
   const recoveringProvider: ChildCoreProvider = {
     provision: (claw) => provider.provision(claw),
-    inspect: async (claw, options) => absent
+    inspect: async (claw) => absent
       ? { phase: "attention", health: "offline", absent: true, message: "workspace expired" }
       : provider.inspect(claw),
     disable: (claw) => provider.disable(claw),

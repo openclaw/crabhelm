@@ -4,11 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { S3Client } from "@aws-sdk/client-s3";
-import type { SQSClient } from "@aws-sdk/client-sqs";
+import type { Message, SQSClient } from "@aws-sdk/client-sqs";
 import { AuditQueuePoller } from "../../aws/audit-poller.js";
 import { LocalAssetsFetcher } from "../../aws/local-assets.js";
 import { AwsS3Bucket } from "../../aws/s3-bucket.js";
-import { archiveAuditBatch, AwsSqsQueue } from "../../aws/sqs-queue.js";
+import { AwsSqsQueue } from "../../aws/sqs-queue.js";
 import { OAuthVault } from "../../worker/vault.js";
 
 test("S3 adapter preserves bodies and metadata", async () => {
@@ -54,29 +54,12 @@ test("vault caps S3 credential reads without capping the general bucket adapter"
   );
 });
 
-test("SQS adapter serializes JSON and audit consumer reports partial failures", async () => {
+test("SQS adapter serializes JSON and sets the delivery delay", async () => {
   const client = new FakeSqsClient();
   const queue = new AwsSqsQueue(client as unknown as SQSClient, "https://sqs.example/test");
   await queue.send({ ok: true }, { contentType: "json", delaySeconds: 10 });
   assert.equal(client.messages[0]?.MessageBody, '{"ok":true}');
   assert.equal(client.messages[0]?.DelaySeconds, 10);
-
-  const archived: string[] = [];
-  const result = await archiveAuditBatch({ Records: [
-    { messageId: "good", body: JSON.stringify(auditEvent("one")) },
-    { messageId: "invalid", body: "not-json" },
-    { messageId: "retry", body: JSON.stringify(auditEvent("two")) },
-  ] }, {
-    async put(key) {
-      if (key.includes("-two.json")) throw new Error("S3 unavailable");
-      archived.push(key);
-    },
-  });
-  assert.equal(archived.length, 1);
-  assert.deepEqual(result, { batchItemFailures: [
-    { itemIdentifier: "invalid" },
-    { itemIdentifier: "retry" },
-  ] });
 });
 
 test("ECS audit poller retains malformed and archive-failed messages for DLQ redrive", async () => {
@@ -99,11 +82,14 @@ test("SQS audit replay preserves one S3 key, event body, and metadata", async ()
   const client = new FakeS3Client();
   const bucket = new AwsS3Bucket(client as unknown as S3Client, "test-bucket");
   const event = { ...auditEvent("replay"), details: { count: 2 }, summary: "metadata only — unchanged" };
-  const result = await archiveAuditBatch({ Records: [
-    { messageId: "delivery-1", body: JSON.stringify(event) },
-    { messageId: "delivery-2", body: JSON.stringify(event) },
-  ] }, bucket);
-  assert.deepEqual(result, { batchItemFailures: [] });
+  const queue = new FakeAuditPollClient([
+    { ReceiptHandle: "first", Body: JSON.stringify(event) },
+    { ReceiptHandle: "second", Body: JSON.stringify(event) },
+    { Body: JSON.stringify(event) },
+  ]);
+  const poller = new AuditQueuePoller(queue as unknown as SQSClient, "https://sqs.example/audit", bucket);
+  assert.deepEqual(await poller.pollOnce(), { received: 3, deleted: 2, retained: 1 });
+  assert.deepEqual(queue.deletedReceipts, ["first", "second"]);
   const key = "2026-07-07/2026-07-07T00:00:00.000Z-replay.json";
   assert.deepEqual([...client.objects.keys()], [key]);
   const object = await bucket.get(key);
@@ -211,9 +197,9 @@ class FakeSqsClient {
 
 class FakeAuditPollClient {
   readonly deletedReceipts: string[] = [];
-  readonly #messages: Array<{ MessageId: string; ReceiptHandle: string; Body: string }>;
+  readonly #messages: Message[];
 
-  constructor(messages: Array<{ MessageId: string; ReceiptHandle: string; Body: string }>) {
+  constructor(messages: Message[]) {
     this.#messages = messages;
   }
 
@@ -231,7 +217,7 @@ class BlockingAuditPollClient {
     options?: { abortSignal?: AbortSignal },
   ): Promise<Record<string, unknown>> {
     assert.equal(command.constructor.name, "ReceiveMessageCommand");
-    return new Promise((resolve, reject) => {
+    return new Promise((_resolve, reject) => {
       const signal = options?.abortSignal;
       if (signal?.aborted) {
         reject(abortError());

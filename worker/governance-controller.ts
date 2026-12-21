@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { capabilityById, invocationArgumentsDigest, mayInvokePersona, normalizeGithubTarget, normalizeInvocationArguments, resolveInvocationActor, SYSTEM_OPERATOR_PRINCIPAL_ID } from "../src/governance.js";
+import { asRecord } from "../src/json.js";
 import { GovernanceRegistry } from "../src/governance-registry.js";
 import type { CreateInvocationInput, CreatePersonaInput, CreatePrincipalInput, CreateSkillInput, GovernanceAuditEvent, InvocationGrantClaims, InvocationRecord, TurnClaims, UpdatePersonaInput } from "../src/governance-types.js";
 import type { CrabhelmRegistry } from "../src/registry.js";
@@ -35,7 +36,7 @@ export class GovernanceController {
 
     if (request.method === "POST" && url.pathname === "/api/sessions") {
       requireAdmin(isAdmin);
-      const body = record(await readJson(request));
+      const body = asRecord(await readJson(request));
       const principal = await this.#governance.requirePrincipal(text(body.principalId, "principalId", 200));
       const token = await signClaims<import("../src/governance-types.js").SessionClaims>(this.#env.SESSION_SIGNING_SECRET, { typ: "session", aud: "crabhelm-control-plane", principalId: principal.id, roles: principal.roles }, 8 * 60 * 60);
       return json({ token, expiresInSeconds: 8 * 60 * 60, principal: publicPrincipal(principal) }, 201);
@@ -196,7 +197,7 @@ export class GovernanceController {
     const token = bearer(request);
     if (!token) return json({ error: "invocation grant required" }, 401);
     const claims = await verifyClaims<InvocationGrantClaims>(this.#env.INVOCATION_SIGNING_SECRET, token, { typ: "invocation", aud: "crabhelm-tool-wrapper" });
-    const body = record(await readJson(request));
+    const body = asRecord(await readJson(request));
     const invocationId = text(body.invocationId, "invocationId", 200);
     const args = normalizeInvocationArguments(body.arguments);
     const digest = invocationArgumentsDigest({ capabilityId: claims.capabilityId, target: claims.target, arguments: args });
@@ -350,7 +351,7 @@ function oauthRedirect(location: string): Response {
   });
 }
 function text(value: unknown, label: string, max: number): string { if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value.trim(), "utf8") > max) throw new Error(`${label} is invalid`); return value.trim(); }
-function record(value: unknown): Record<string, unknown> { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
+
 async function readJson(request: Request): Promise<unknown> {
   const length = Number(request.headers.get("content-length") ?? 0);
   if (length > maxBodyBytes) throw new Error("request body exceeds 64 KiB");

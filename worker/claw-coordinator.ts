@@ -1,33 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
 import type { RuntimeClaims } from "../src/governance-types.js";
 import { decryptTurnPayload, encryptTurnPayload } from "./turn-envelope.js";
-import { slackDeliveryRetryable } from "./slack-delivery.js";
+import { slackSessionId, type EnqueueTurnInput, type GrantRegistration, type RuntimeAttachment, type SlackTurnSource } from "../src/turn.js";
+import { deliveryFailed, postTurnReply } from "./slack-delivery.js";
 import { slackIngressEnabled } from "./slack-config.js";
 import { signClaims, verifyClaims } from "./security.js";
 
-type GrantRegistration = { invocationId: string; jti: string; argumentsDigest: string; expiresAt: number };
-
-export type SlackTurnSource = {
-  surface: "slack";
-  workspaceId: string;
-  channelId: string;
-  threadTs: string;
-};
-
-export type EnqueueTurnInput = {
-  id: string;
-  eventId: string;
-  clawId: string;
-  requesterId: string;
-  personaId: string;
-  prompt: string;
-  turnToken: string;
-  source: SlackTurnSource;
-  expiresAt: number;
-};
-
 type TurnPayload = { prompt: string };
-type RuntimeAttachment = { runtimeId: string; clawId: string; refreshJti: string; disabled?: true };
 type JobRow = {
   id: string;
   event_id: string;
@@ -135,7 +114,7 @@ export class CrabhelmClawCoordinator extends DurableObject<Env> {
     server.serializeAttachment({ runtimeId, clawId, refreshJti } satisfies RuntimeAttachment);
     this.ctx.acceptWebSocket(server, ["runtime"]);
     server.send(JSON.stringify({ type: "runtime.ready", clawId, resetGeneration: await this.ctx.storage.get<number>("runtime-reset-generation") ?? 0 }));
-    if (this.#pendingCount() > 0) server.send(JSON.stringify({ type: "job.available" }));
+    if (this.#count("pending") > 0) server.send(JSON.stringify({ type: "job.available" }));
     return new Response(null, {
       status: 101,
       webSocket: client,
@@ -322,9 +301,8 @@ export class CrabhelmClawCoordinator extends DurableObject<Env> {
     if (this.#hasWork()) await this.#scheduleCleanup();
   }
 
-  async webSocketError(ws: WebSocket): Promise<void> {
-    try { this.#releaseOffers(attachmentFrom(ws)); } catch { /* Invalid attachments cannot own valid offers. */ }
-    if (this.#hasWork()) await this.#scheduleCleanup();
+  webSocketError(ws: WebSocket): Promise<void> {
+    return this.webSocketClose(ws);
   }
 
   async alarm(): Promise<void> {
@@ -366,7 +344,7 @@ export class CrabhelmClawCoordinator extends DurableObject<Env> {
           requesterId: owned.requester_id,
           personaId: owned.persona_id,
           turnToken: owned.turn_token,
-          sessionId: sessionId(owned),
+          sessionId: slackSessionId(JSON.parse(owned.source_json) as SlackTurnSource),
         }), "utf8").toString("base64url");
         const chunks = encoded.match(/.{1,512}/gu) ?? [];
         ws.send(JSON.stringify({ type: "job.preparing", id: owned.id }));
@@ -502,7 +480,7 @@ export class CrabhelmClawCoordinator extends DurableObject<Env> {
     console.log(JSON.stringify({ event: "runtime_completion_recorded", jobId: id, runtimeId: attachment.runtimeId, ok }));
     await this.#deliver(this.ctx.storage.sql.exec<JobRow>("SELECT * FROM turn_jobs WHERE id = ?", id).one());
     ws.send(JSON.stringify({ type: "job.ack", id }));
-    if (this.#pendingCount() > 0) ws.send(JSON.stringify({ type: "job.available" }));
+    if (this.#count("pending") > 0) ws.send(JSON.stringify({ type: "job.available" }));
   }
 
   async #failJob(job: JobRow, reason: string): Promise<void> {
@@ -547,19 +525,11 @@ export class CrabhelmClawCoordinator extends DurableObject<Env> {
     }
     try {
       const payload = await decryptTurnPayload<TurnPayload>(this.env.VAULT_MASTER_KEY, `${job.id}:response`, job.response_envelope ?? "");
-      const response = await fetch("https://slack.com/api/chat.postMessage", {
-        method: "POST",
-        signal: AbortSignal.timeout(15_000),
-        headers: { authorization: `Bearer ${this.env.SLACK_BOT_TOKEN}`, "content-type": "application/json; charset=utf-8" },
-        body: JSON.stringify({ channel: source.channelId, thread_ts: source.threadTs, text: payload.prompt, unfurl_links: false, unfurl_media: false }),
-      });
-      const result = await boundedSlackResponse(response);
-      if (!response.ok || result.ok !== true) throw slackDeliveryError(response.status, result.error);
+      await postTurnReply(fetch, this.env.SLACK_BOT_TOKEN, source, payload.prompt);
       this.ctx.storage.sql.exec("UPDATE turn_jobs SET delivery_status = 'delivered', payload_envelope = NULL, response_envelope = NULL WHERE id = ?", job.id);
     } catch (error) {
       const attempts = (Number.isInteger(job.delivery_attempts) ? job.delivery_attempts : 0) + 1;
-      const terminal = (error instanceof SlackDeliveryError && !error.retryable) || attempts >= 5;
-      console.error(JSON.stringify({ event: "slack_turn_delivery_failed", jobId: job.id, attempt: attempts, terminal, error: error instanceof Error ? error.message : String(error) }));
+      const terminal = deliveryFailed(job.id, attempts, error);
       this.ctx.storage.sql.exec(
         terminal
           ? "UPDATE turn_jobs SET delivery_status = 'failed', delivery_attempts = ?, payload_envelope = NULL, response_envelope = NULL WHERE id = ?"
@@ -578,29 +548,11 @@ export class CrabhelmClawCoordinator extends DurableObject<Env> {
   }
 
   #count(status: string): number { return this.ctx.storage.sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM turn_jobs WHERE status = ?", status).one().count; }
-  #pendingCount(): number { return this.#count("pending"); }
   #hasWork(): boolean { return this.ctx.storage.sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM turn_jobs WHERE status IN ('pending', 'offered', 'running') OR delivery_status = 'pending'").one().count > 0; }
   async #scheduleCleanup(): Promise<void> {
     const alarm = await this.ctx.storage.getAlarm();
     if (alarm === null || alarm > Date.now() + 60_000) await this.ctx.storage.setAlarm(Date.now() + 60_000);
   }
-}
-
-async function boundedSlackResponse(response: Response): Promise<{ ok?: boolean; error?: string }> {
-  const length = Number(response.headers.get("content-length") ?? 0);
-  if (length > 128 * 1024) throw new Error("Slack delivery response is too large");
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > 128 * 1024) throw new Error("Slack delivery response is too large");
-  try { return JSON.parse(new TextDecoder().decode(bytes)) as { ok?: boolean; error?: string }; }
-  catch { throw new Error(`Slack delivery returned invalid JSON (${response.status})`); }
-}
-
-class SlackDeliveryError extends Error {
-  constructor(message: string, readonly retryable: boolean) { super(message); }
-}
-
-function slackDeliveryError(status: number, code?: string): SlackDeliveryError {
-  return new SlackDeliveryError(`Slack delivery failed: ${code ?? status}`, slackDeliveryRetryable(status, code));
 }
 
 function attachmentFrom(ws: WebSocket): RuntimeAttachment {
@@ -614,9 +566,4 @@ function validateTurn(input: EnqueueTurnInput): void {
   if (!input.prompt.trim() || Buffer.byteLength(input.prompt, "utf8") > 48 * 1024) throw new Error("turn prompt is invalid");
   if (!Number.isInteger(input.expiresAt) || input.expiresAt <= Date.now() || input.expiresAt > Date.now() + 60 * 60 * 1000) throw new Error("turn expiry is invalid");
   if (input.source.surface !== "slack" || !input.source.workspaceId || !input.source.channelId || !input.source.threadTs) throw new Error("turn source is invalid");
-}
-
-function sessionId(job: JobRow): string {
-  const source = JSON.parse(job.source_json) as SlackTurnSource;
-  return `crabhelm-slack-${source.workspaceId}-${source.channelId}-${source.threadTs}`.replace(/[^A-Za-z0-9._-]/gu, "-").slice(0, 180);
 }

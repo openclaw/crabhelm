@@ -1,19 +1,12 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-export type LocalAssetsOptions = {
-  spaFallback?: string | false;
-};
-
-/** Fetch-like static asset handler for ECS/local AWS deployments. */
 export class LocalAssetsFetcher {
   readonly #root: string;
-  readonly #spaFallback: string | false;
 
-  constructor(root: string, options: LocalAssetsOptions = {}) {
+  constructor(root: string) {
     if (!path.isAbsolute(root)) throw new Error("asset root must be absolute");
     this.#root = root;
-    this.#spaFallback = options.spaFallback === undefined ? "index.html" : options.spaFallback;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -31,8 +24,7 @@ export class LocalAssetsFetcher {
     }
 
     const requested = pathname.endsWith("/") ? `${pathname}index.html` : pathname;
-    const asset = await this.#readAsset(requested) ??
-      (this.#spaFallback === false ? undefined : await this.#readAsset(`/${this.#spaFallback}`));
+    const asset = await this.#readAsset(requested) ?? await this.#readAsset("/index.html");
     if (!asset) return new Response("not found", { status: 404 });
 
     const headers = new Headers({
