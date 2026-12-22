@@ -36,7 +36,7 @@ curl --fail "${CRABHELM_RUNTIME_URL:?set the production runtime URL}/healthz"
 AWS implementation checks:
 
 ```bash
-pnpm exec tsgo -p tsconfig.aws.json --noEmit
+pnpm exec tsc -p tsconfig.aws.json --noEmit
 node --import tsx --test tests/aws/*.test.ts
 pnpm aws:fakeco:validate
 actionlint .github/workflows/publish-fakeco-image.yml

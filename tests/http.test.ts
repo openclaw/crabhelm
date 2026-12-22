@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { GitHubRestMemberSource } from "../src/github.js";
 import { createCrabhelmApiHandler, createCrabhelmStaticHandler } from "../src/http.js";
+import type { OpenClawNodeControl } from "../src/node-control.js";
 import { SimulatorChildCoreProvider } from "../src/providers.js";
 import { CrabhelmReconciler } from "../src/reconciler.js";
 import { CrabhelmRegistry } from "../src/registry.js";
@@ -32,6 +33,57 @@ test("console redirects the slashless route so relative assets stay under the UI
       server.close((error) => error ? reject(error) : resolve()),
     );
   }
+});
+
+test("pairing reads and approvals distinguish an omitted account from an empty one", async (t) => {
+  const registry = new CrabhelmRegistry(
+    createMemoryStateStore<ClawRecord>(), createMemoryStateStore<AuditEvent>(),
+  );
+  const claw = await registry.create({
+    name: "Scope fixture", owner: { subject: "manual:test", label: "Test", source: "manual" },
+  }, "test");
+  const calls: Array<string | undefined> = [];
+  const handler = createCrabhelmApiHandler({
+    registry,
+    reconciler: new CrabhelmReconciler(registry, new SimulatorChildCoreProvider()),
+    runtime: {
+      mode: "simulator", targets: [], defaultTarget: "default", githubImport: false,
+      inference: { kind: "direct", defaultModel: "fixture", metadataOnly: true },
+    },
+    nodeControl: {
+      async listPairing(_claw: ClawRecord, options: { accountId?: string }) {
+        calls.push(options.accountId);
+        return { channel: "slack", requests: [] };
+      },
+      async approvePairing(_claw: ClawRecord, options: { accountId?: string }) {
+        calls.push(options.accountId);
+        return { channel: "slack", approved: { id: "synthetic" } };
+      },
+    } as unknown as OpenClawNodeControl,
+  });
+  const server = createServer((req, res) => void handler(req, res));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const base = `http://127.0.0.1:${address.port}/plugins/crabhelm/api/claws/${claw.id}/pairing`;
+  const approve = (scope: object) => fetch(base + "/approve", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: "ABC123", ...scope }),
+  });
+  for (const query of ["account", "account=", "account=%20", "channel", "channel=", "channel=%20"]) {
+    assert.equal((await fetch(base + "?" + query)).status, 422, query);
+  }
+  for (const value of ["", "  ", null, 1]) {
+    assert.equal((await approve({ accountId: value })).status, 422);
+    assert.equal((await approve({ channel: value })).status, 422);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal((await fetch(base)).status, 200);
+  assert.equal((await fetch(base + "?account=%20work%20")).status, 200);
+  assert.equal((await approve({ accountId: " work " })).status, 200);
+  assert.equal((await approve({})).status, 200);
+  assert.deepEqual(calls, [undefined, "work", "work", undefined]);
 });
 
 test("unconfigured runtime rejects single and batch creation before persistence", async () => {
@@ -137,6 +189,17 @@ test("partial runtime admits available targets and rejects unavailable placement
     });
     assert.equal(blocked.status, 422);
     assert.deepEqual(await blocked.json(), { error: "Europe target token is unavailable" });
+    for (const target of ["", "  ", null]) {
+      const response = await fetch(base, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Blank target", owner: { subject: "manual:blank", label: "Blank", source: "manual" },
+          deployment: { target },
+        }),
+      });
+      assert.equal(response.status, 422);
+    }
     assert.deepEqual(admissionChecks, []);
 
     const invalid = await fetch(base, {
@@ -334,6 +397,15 @@ test("GitHub import preview stays behind the parent API and returns stable membe
       permission: "maintain",
     });
 
+    for (const target of ["", " \t", null]) {
+      const blank: Response = await fetch(`http://127.0.0.1:${address.port}/plugins/crabhelm/api/import/github`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ query: received, memberIds: [42], options: { target } }),
+      });
+      assert.equal(blank.status, 422);
+      assert.match((await blank.json() as { error: string }).error, /deployment target/);
+    }
     const imported = await fetch(
       `http://127.0.0.1:${address.port}/plugins/crabhelm/api/import/github`,
       {

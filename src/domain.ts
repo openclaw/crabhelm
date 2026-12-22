@@ -50,6 +50,13 @@ function requireText(value: unknown, label: string, max: number): string {
   return clean;
 }
 
+export function optionalAccountId(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  const accountId = requireText(value, "accountId", 64);
+  if (!/^[A-Za-z0-9_-]+$/.test(accountId)) throw requestError("accountId is invalid");
+  return accountId;
+}
+
 function normalizeOwner(owner: OwnerRef): OwnerRef {
   const subject = requireText(owner?.subject, "owner subject", 200);
   if (!subjectPattern.test(subject)) {

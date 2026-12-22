@@ -125,6 +125,12 @@ The validator requires every ARN and the ECR image URI to match the selected acc
 
 ## Local validation and rendering
 
+Use `node deploy/aws/fakeco/foundation.mjs --help` to list commands. Add
+`--help` after any command to see its inputs without loading a profile or
+writing files. Omit `--stack` for a rendered-only check. If supplied, it must
+name a stack description. Empty, whitespace-only and missing option values
+are errors, including optional input and output paths.
+
 Profile validation is offline:
 
 ```bash

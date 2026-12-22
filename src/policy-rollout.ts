@@ -1,3 +1,4 @@
+import { requestError } from "./errors.js";
 import type { CrabhelmReconciler } from "./reconciler.js";
 import type { CrabhelmRegistry } from "./registry.js";
 import type { ClawRecord } from "./types.js";
@@ -19,6 +20,17 @@ type Rollout = {
   actor: string;
   surface: "hosted" | "plugin-http" | "operator";
 };
+
+export function selectedCanary(value: unknown, clawIds: string[], label = "canaryId"): string | undefined {
+  if (value === undefined) {
+    if (clawIds.length > 1) throw requestError(`${label} is required when applying a policy to multiple claws`);
+    return undefined;
+  }
+  if (typeof value !== "string" || !value.trim() || !clawIds.includes(value.trim())) {
+    throw requestError(`${label} must be one of the selected claws`);
+  }
+  return value.trim();
+}
 
 export async function rollOutPolicy(
   registry: CrabhelmRegistry,

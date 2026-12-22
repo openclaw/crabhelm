@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import type { CrabhelmRuntime, DeploymentRuntimeTarget } from "./config.js";
+import { optionalAccountId } from "./domain.js";
 import { publicRequestFailure, requestError } from "./errors.js";
 import type {
   GitHubImportMember,
@@ -10,7 +11,7 @@ import type {
 } from "./github.js";
 import { asRecord } from "./json.js";
 import type { OpenClawNodeControl } from "./node-control.js";
-import { mapConcurrent, rollOutPolicy } from "./policy-rollout.js";
+import { mapConcurrent, rollOutPolicy, selectedCanary } from "./policy-rollout.js";
 import type { CrabhelmReconciler } from "./reconciler.js";
 import type { CrabhelmRegistry } from "./registry.js";
 import type { CreateClawInput, CreatePolicyInput, UpdateClawInput } from "./types.js";
@@ -124,15 +125,7 @@ export function createCrabhelmApiHandler(options: {
           return true;
         }
         const expectedGenerations = requireExpectedGenerations(body.expectedGenerations, clawIds);
-        const canaryId = typeof body.canaryId === "string" && body.canaryId.trim()
-          ? body.canaryId.trim()
-          : undefined;
-        if (canaryId && !clawIds.includes(canaryId)) {
-          throw requestError("canaryId must be one of the selected claws");
-        }
-        if (clawIds.length > 1 && !canaryId) {
-          throw requestError("a canaryId is required when applying a policy to multiple claws");
-        }
+        const canaryId = selectedCanary(body.canaryId, clawIds);
 
         const outcome = await rollOutPolicy(options.registry, options.reconciler, {
           policyId, version, clawIds, expectedGenerations, canaryId,
@@ -247,7 +240,7 @@ export function createCrabhelmApiHandler(options: {
         const claw = await options.registry.get(id);
         const channel = url.searchParams.get("channel") ?? "slack";
         if (channel !== "slack") throw requestError("only Slack pairing is supported");
-        const accountId = url.searchParams.get("account")?.trim() || undefined;
+        const accountId = optionalAccountId(url.searchParams.get("account") ?? undefined);
         sendJson(
           res,
           200,
@@ -262,16 +255,15 @@ export function createCrabhelmApiHandler(options: {
           accountId?: unknown;
           code?: unknown;
         };
-        const channel = body.channel ?? "slack";
+        const channel = body.channel === undefined ? "slack" : body.channel;
         if (channel !== "slack") throw requestError("only Slack pairing is supported");
         if (typeof body.code !== "string") throw requestError("pairing code is required");
+        const accountId = optionalAccountId(body.accountId);
         const claw = await options.registry.get(id);
         const approved = await options.nodeControl.approvePairing(claw, {
           channel,
           code: body.code,
-          ...(typeof body.accountId === "string" && body.accountId.trim()
-            ? { accountId: body.accountId.trim() }
-            : {}),
+          ...(accountId ? { accountId } : {}),
         });
         const pairedAt = new Date().toISOString();
         const updated = await options.registry.writeObserved(
@@ -387,7 +379,7 @@ function requireTarget(
   value: unknown,
   assertCanCreate?: (target?: string) => void,
 ): DeploymentRuntimeTarget {
-  const id = typeof value === "string" && value.trim() ? value.trim() : runtime.defaultTarget;
+  const id = value === undefined ? runtime.defaultTarget : requireString(value, "deployment target");
   const target = runtime.targets.find((item) => item.id === id);
   if (!target) throw requestError(`deployment target ${id} is not configured`);
   if (!target.admissionOpen) {

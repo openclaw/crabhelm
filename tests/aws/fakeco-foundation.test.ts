@@ -12,6 +12,53 @@ const foundationCli = path.join(repositoryRoot, "deploy/aws/fakeco/foundation.mj
 const profilePath = path.join(repositoryRoot, "deploy/aws/fakeco/profile.json");
 const retentionPath = path.join(repositoryRoot, "deploy/aws/fakeco/retained-resources.json");
 
+test("FakeCo help works before reading files or writing output for every command", async (t) => {
+  const root = runFoundation(["--help"]);
+  assert.equal(root.status, 0, root.stderr);
+  assert.match(root.stdout, /usage:/iu);
+  const directory = await temporaryDirectory(t);
+  const output = path.join(directory, "must-not-exist.json");
+  const commands = [
+    "validate-profile",
+    "render",
+    "render-image-publication",
+    "verify-image-publication-target",
+    "finalize-image-publication",
+    "image-publication-digest",
+    "verify",
+    "parameter-overrides",
+    "image-manifest-kind",
+    "image-selected-digest",
+    "image-config-digest",
+    "verify-image-manifest",
+    "image-scan-state",
+    "finalize-image-scan",
+    "image-publication-summary",
+    "teardown-plan",
+  ];
+  for (const command of commands) {
+    assert.ok(root.stdout.includes(command));
+    const result = runFoundation([command, "--profile", "absent.json", "--output", output, "--help"]);
+    assert.equal(result.status, 0, command);
+    assert.equal(result.stderr, "");
+    assert.ok(result.stdout.includes(`foundation.mjs ${command} `), command);
+  }
+  await assert.rejects(readFile(output), { code: "ENOENT" });
+});
+
+test("FakeCo rejects blank and valueless options before processing inputs", () => {
+  for (const [command, option] of [
+    ["render", "--output"], ["verify", "--stack"], ["validate-profile", "--profile"],
+    ["verify-image-manifest", "--output"], ["teardown-plan", "--retention"],
+  ]) {
+    for (const args of [[], [""], [" \t "], ["--another-option"]]) {
+      const result = runFoundation([command, option, ...args]);
+      assert.notEqual(result.status, 0);
+      assert.ok(result.stderr.includes(option), result.stderr);
+    }
+  }
+});
+
 test("FakeCo profile locks target identity and exact GitHub OIDC subjects", () => {
   const result = runFoundation(["validate-profile"]);
   assert.equal(result.status, 0, result.stderr);

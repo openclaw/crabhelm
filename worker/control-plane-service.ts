@@ -7,7 +7,7 @@ import {
 import { clawCredentialsGeneration } from "../src/domain.js";
 import { CrabboxChildCoreProvider, RoutedChildCoreProvider } from "../src/providers.js";
 import { asRecord } from "../src/json.js";
-import { rollOutPolicy } from "../src/policy-rollout.js";
+import { rollOutPolicy, selectedCanary } from "../src/policy-rollout.js";
 import { CrabhelmReconciler } from "../src/reconciler.js";
 import { CrabhelmRegistry } from "../src/registry.js";
 import { GovernanceRegistry } from "../src/governance-registry.js";
@@ -404,12 +404,7 @@ export class CrabhelmControlPlaneService {
         return json(await this.#registry.previewPolicy(policyId, version, clawIds));
       }
       const expectedGenerations = generationMap(body.expectedGenerations, clawIds);
-      const canaryId = typeof body.canaryId === "string" && body.canaryId.trim()
-        ? body.canaryId.trim()
-        : undefined;
-      if (clawIds.length > 1 && (!canaryId || !clawIds.includes(canaryId))) {
-        throw new Error("a selected canaryId is required for multi-claw policy application");
-      }
+      const canaryId = selectedCanary(body.canaryId, clawIds);
       const outcome = await rollOutPolicy(this.#registry, this.#reconciler, {
         policyId, version, clawIds, expectedGenerations, canaryId,
         actor: actor(request), surface: "hosted",

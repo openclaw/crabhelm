@@ -54,9 +54,40 @@ const retainingDeletionPolicies = new Set([
   "Snapshot",
 ]);
 
+const commands = new Map([
+  ["validate-profile", ""],
+  ["render", "--phase deploy|teardown --output FILE"],
+  ["render-image-publication", "--source-sha SHA --output FILE"],
+  ["verify-image-publication-target", "--rendered FILE --repository-response FILE --registry-scan-response FILE --repository-scan-response FILE --output FILE"],
+  ["finalize-image-publication", "--target FILE --build-metadata FILE --ecr-image FILE --output FILE"],
+  ["image-publication-digest", "--publication FILE"],
+  ["verify", "--rendered FILE [--stack FILE]"],
+  ["parameter-overrides", "--rendered FILE"],
+  ["image-manifest-kind", "--rendered FILE --ecr-response FILE"],
+  ["image-selected-digest", "--rendered FILE --ecr-response FILE"],
+  ["image-config-digest", "--rendered FILE --ecr-response FILE [--child-ecr-response FILE]"],
+  ["verify-image-manifest", "--rendered FILE --ecr-response FILE [--child-ecr-response FILE] --config FILE [--output FILE]"],
+  ["image-scan-state", "--publication FILE --scan-digest DIGEST --scan-findings FILE"],
+  ["finalize-image-scan", "--publication FILE --platform-proof FILE --scan-digest DIGEST --scan-findings FILE --output FILE"],
+  ["image-publication-summary", "--publication FILE"],
+  ["teardown-plan", "--rendered FILE --stack FILE --resources FILE [--retention FILE] --template FILE --live-template-response FILE --output FILE"],
+]);
+
+const usage = `Usage: foundation.mjs <command> [options]\n\nCommands:\n${[...commands.keys()].join("\n")}\n\nRun foundation.mjs <command> --help for options.`;
+
 async function main() {
   const [command, ...argv] = process.argv.slice(2);
-  const options = parseOptions(argv);
+  if (command === "--help" || command === "-h") {
+    console.log(usage);
+    return;
+  }
+  const syntax = commands.get(command);
+  if (syntax === undefined) throw new Error(usage);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(`Usage: foundation.mjs ${command} ${syntax ? syntax + " " : ""}[--profile FILE]`);
+    return;
+  }
+  const options = parseOptions(argv, syntax);
   const profilePath = options.profile ?? defaultProfilePath;
   const profile = await readJson(profilePath, "FakeCo profile");
   validateProfile(profile);
@@ -342,10 +373,6 @@ async function main() {
       });
       return;
     }
-    default:
-      throw new Error(
-        "usage: foundation.mjs <validate-profile|render|render-image-publication|verify-image-publication-target|finalize-image-publication|image-publication-digest|verify|parameter-overrides|image-manifest-kind|image-selected-digest|image-config-digest|verify-image-manifest|image-scan-state|finalize-image-scan|image-publication-summary|teardown-plan> [options]",
-      );
   }
 }
 
@@ -1715,14 +1742,14 @@ function parameterMap(parameters) {
   return result;
 }
 
-function parseOptions(argv) {
+function parseOptions(argv, syntax) {
+  const allowed = new Set(["--profile", ...(syntax.match(/--[a-z-]+/gu) ?? [])]);
   const options = {};
   for (let index = 0; index < argv.length; index += 2) {
     const key = argv[index];
     const value = argv[index + 1];
-    if (!/^--[a-z-]+$/u.test(key ?? "") || value === undefined) {
-      throw new Error(`invalid option near ${String(key)}`);
-    }
+    if (!allowed.has(key)) throw new Error(`unknown option ${key}`);
+    if (!value?.trim() || value.startsWith("--")) throw new Error(`${key} requires a non-empty value`);
     const name = key.slice(2);
     if (Object.hasOwn(options, name)) throw new Error(`option --${name} is duplicated`);
     options[name] = value;

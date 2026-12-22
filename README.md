@@ -26,7 +26,7 @@ Crabbox installs digest-pinned OpenClaw and Crabhelm artifacts in each workspace
 
 ## Deploy on Cloudflare
 
-Requirements: Node.js 22.19.0 or later, pnpm, Wrangler authenticated to the target Cloudflare account.
+Requirements: Node.js 22.19.0 or later, the pnpm version pinned in `package.json`, and Wrangler authenticated to the target Cloudflare account.
 
 The committed `wrangler.jsonc` is an example configuration with reserved hosts, empty identity settings, example resource names, and zero artifact digests. Copy it to the ignored `wrangler.production.jsonc`, then configure the real account, routes, bindings, variables, and release digests there. `pnpm worker:deploy` always uses that untracked production file.
 
@@ -90,6 +90,12 @@ pnpm dev
 ```
 
 Open <http://127.0.0.1:4177>. Local development uses an explicitly labeled simulator. Production Cloudflare and AWS configurations always use the real Crabbox adapter.
+
+Omit an optional selector to use its default. A supplied deployment target,
+pairing account or policy canary must be nonblank. For Slack pairing, omit
+`account` on the list request or `accountId` on approval to use the child's
+default scope. The operator tool calls this field `account_id`. A canary must
+belong to the selected claws and is required for multi-claw rollouts.
 
 ## ClawRouter inference
 

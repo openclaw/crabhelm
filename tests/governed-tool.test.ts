@@ -14,7 +14,31 @@ const sdk = registerHooks({
   },
 });
 const { createGovernedGithubTool } = await import("../src/governed-tool.js");
+const { createCrabhelmTool } = await import("../src/tool.js");
 sdk.deregister();
+
+test("operator tools reject blank selectors before dispatch or default placement", async () => {
+  const unexpected = () => { throw new Error("unexpected dispatch"); };
+  const tool = createCrabhelmTool({
+    registry: { get: unexpected, create: unexpected },
+    nodeControl: { listPairing: unexpected, approvePairing: unexpected },
+    githubSource: { preview: unexpected },
+    assertCanCreate: unexpected,
+  } as unknown as Parameters<typeof createCrabhelmTool>[0]);
+  for (const value of ["", " \t", null]) {
+    for (const action of ["pairing_list", "pairing_approve"]) {
+      await assert.rejects(tool.execute("fixture", {
+        action, claw_id: "sample", account_id: value, pairing_code: "ABC123",
+      }), /accountId/);
+    }
+    for (const action of ["create", "github_import"]) {
+      await assert.rejects(tool.execute("fixture", { action, deployment_target: value }), /deployment_target/);
+    }
+    await assert.rejects(tool.execute("fixture", {
+      action: "github_preview", organization: "sample", github_scope: value,
+    }), /github_scope/);
+  }
+});
 
 const params = { capability: "github.issue.comment", repository: "example/repo", issueNumber: 1, body: "A comment" };
 const controlUrl = "https://runtime.example.test";
