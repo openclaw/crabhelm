@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { asRecord } from "./json.js";
-import { childPolicyHash } from "./domain.js";
+import { childPolicyHash, optionalAccountId } from "./domain.js";
 import {
   operationalError,
   operationalErrorFromChildCode,
@@ -559,8 +559,9 @@ export class OpenClawNodeControl {
     claw: ClawRecord,
     options: { channel?: "slack"; accountId?: string } = {},
   ): Promise<{ channel: "slack"; requests: ChildPairingRequest[] }> {
+    const accountId = optionalAccountId(options.accountId);
+    const channel = options.channel === undefined ? "slack" : requirePairingChannel(options.channel);
     const node = await this.#requireConnectedNode(claw, childPairingListCommand);
-    const channel = options.channel ?? "slack";
     const response = await this.#nodes.invoke({
       nodeId: node.nodeId,
       command: childPairingListCommand,
@@ -568,7 +569,7 @@ export class OpenClawNodeControl {
         clawId: claw.id,
         expectedNodeId: node.nodeId,
         channel,
-        ...(options.accountId ? { accountId: options.accountId } : {}),
+        ...(accountId ? { accountId } : {}),
       },
       timeoutMs: 10_000,
       idempotencyKey: `crabhelm-pairing-list-${claw.id}-${Date.now()}`,
@@ -584,8 +585,9 @@ export class OpenClawNodeControl {
     claw: ClawRecord,
     options: { code: string; channel?: "slack"; accountId?: string },
   ): Promise<{ channel: "slack"; approved: ChildPairingRequest }> {
+    const accountId = optionalAccountId(options.accountId);
+    const channel = options.channel === undefined ? "slack" : requirePairingChannel(options.channel);
     const node = await this.#requireConnectedNode(claw, childPairingApproveCommand);
-    const channel = options.channel ?? "slack";
     const response = await this.#nodes.invoke({
       nodeId: node.nodeId,
       command: childPairingApproveCommand,
@@ -594,7 +596,7 @@ export class OpenClawNodeControl {
         expectedNodeId: node.nodeId,
         channel,
         code: options.code,
-        ...(options.accountId ? { accountId: options.accountId } : {}),
+        ...(accountId ? { accountId } : {}),
       },
       timeoutMs: 15_000,
       idempotencyKey: `crabhelm-pairing-approve-${claw.id}-${options.code.toUpperCase()}`,
@@ -1630,13 +1632,6 @@ function parsePairingRequests(
 function requirePairingChannel(value: unknown): "slack" {
   if (value !== "slack") throw new Error("only Slack pairing is supported in this slice");
   return value;
-}
-
-function optionalAccountId(value: unknown): string | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  const accountId = requireString(value, "accountId", 64);
-  if (!/^[A-Za-z0-9_-]+$/.test(accountId)) throw new Error("accountId is invalid");
-  return accountId;
 }
 
 export function childNodeDisplayName(clawId: string): string {

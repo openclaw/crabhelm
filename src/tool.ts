@@ -1,9 +1,10 @@
 import { jsonResult, type AnyAgentTool } from "openclaw/plugin-sdk/core";
 import { Type } from "typebox";
 import type { CrabhelmRuntime } from "./config.js";
+import { optionalAccountId } from "./domain.js";
 import type { GitHubImportQuery, GitHubMemberSource } from "./github.js";
 import type { OpenClawNodeControl } from "./node-control.js";
-import { mapConcurrent, rollOutPolicy } from "./policy-rollout.js";
+import { mapConcurrent, rollOutPolicy, selectedCanary } from "./policy-rollout.js";
 import type { CrabhelmReconciler } from "./reconciler.js";
 import type { CrabhelmRegistry } from "./registry.js";
 import type {
@@ -134,7 +135,8 @@ export function createCrabhelmTool(options: {
         case "get":
           return jsonResult(await options.registry.get(requireId(params)));
         case "create": {
-          options.assertCanCreate?.(params.deployment_target);
+          const target = deploymentTarget(params);
+          options.assertCanCreate?.(target);
           const input: CreateClawInput = {
             name: requireString(params.name, "name"),
             owner: {
@@ -142,9 +144,7 @@ export function createCrabhelmTool(options: {
               label: params.owner_label?.trim() || requireString(params.owner_subject, "owner_subject"),
               source: params.owner_source ?? "manual",
             },
-            ...(params.deployment_target
-              ? { deployment: { target: params.deployment_target } }
-              : {}),
+            ...(target ? { deployment: { target } } : {}),
             ...(params.model ? { inference: { model: params.model } } : {}),
             ...(params.slack_enabled !== undefined
               ? { slack: { enabled: params.slack_enabled, mode: "socket" } }
@@ -201,16 +201,18 @@ export function createCrabhelmTool(options: {
         case "reconcile":
           return jsonResult(await options.reconciler.reconcileOne(requireId(params)));
         case "pairing_list": {
+          const accountId = optionalAccountId(params.account_id);
           const claw = await options.registry.get(requireId(params));
           return jsonResult(await options.nodeControl.listPairing(claw, {
-            ...(params.account_id?.trim() ? { accountId: params.account_id.trim() } : {}),
+            ...(accountId ? { accountId } : {}),
           }));
         }
         case "pairing_approve": {
+          const accountId = optionalAccountId(params.account_id);
           const claw = await options.registry.get(requireId(params));
           const approved = await options.nodeControl.approvePairing(claw, {
             code: requireString(params.pairing_code, "pairing_code"),
-            ...(params.account_id?.trim() ? { accountId: params.account_id.trim() } : {}),
+            ...(accountId ? { accountId } : {}),
           });
           const pairedAt = new Date().toISOString();
           const updated = await options.registry.writeObserved(
@@ -242,7 +244,8 @@ export function createCrabhelmTool(options: {
           return jsonResult(await options.githubSource.preview(githubQuery(params)));
         }
         case "github_import": {
-          options.assertCanCreate?.(params.deployment_target);
+          const target = deploymentTarget(params);
+          options.assertCanCreate?.(target);
           if (!options.githubSource) throw new Error("GitHub organization import is unconfigured");
           const ids = [...new Set(params.github_member_ids ?? [])];
           if (!ids.length || ids.length > 50) {
@@ -265,9 +268,7 @@ export function createCrabhelmTool(options: {
                     source: "github",
                   },
                   templateId: "github-maintainer",
-                  ...(params.deployment_target
-                    ? { deployment: { target: params.deployment_target } }
-                    : {}),
+                  ...(target ? { deployment: { target } } : {}),
                   ...(params.model ? { inference: { model: params.model } } : {}),
                   ...(params.slack_enabled !== undefined
                     ? { slack: { enabled: params.slack_enabled, mode: "socket" as const } }
@@ -323,13 +324,7 @@ export function createCrabhelmTool(options: {
           const version = requirePositiveInteger(params.policy_version, "policy_version");
           const clawIds = requireClawIds(params.claw_ids);
           const expectedGenerations = params.expected_generations ?? {};
-          const canaryId = params.canary_id?.trim() || undefined;
-          if (canaryId && !clawIds.includes(canaryId)) {
-            throw new Error("canary_id must be one of claw_ids");
-          }
-          if (clawIds.length > 1 && !canaryId) {
-            throw new Error("canary_id is required when applying a policy to multiple claws");
-          }
+          const canaryId = selectedCanary(params.canary_id, clawIds, "canary_id");
           return jsonResult(await rollOutPolicy(options.registry, options.reconciler, {
             policyId, version, clawIds, expectedGenerations, canaryId,
             actor: "parent-core-agent", surface: "operator",
@@ -429,11 +424,19 @@ function githubQuery(params: ToolParams): GitHubImportQuery {
       ...(permission ? { permission } : {}),
     };
   }
+  if (params.github_scope !== undefined && params.github_scope !== "organization") {
+    throw new Error("github_scope must be organization, team, or repository");
+  }
+  if (params.github_target !== undefined) throw new Error("github_target requires team or repository scope");
   const role = params.github_role;
   if (role !== undefined && role !== "all" && role !== "admin" && role !== "member") {
     throw new Error("github_role must be all, admin, or member for an organization");
   }
   return { scope: "organization", organization, ...(role ? { role } : {}) };
+}
+
+function deploymentTarget(params: ToolParams): string | undefined {
+  return params.deployment_target === undefined ? undefined : requireString(params.deployment_target, "deployment_target");
 }
 
 function requireId(params: ToolParams): string {

@@ -19,7 +19,7 @@ import {
   UnconfiguredChildCoreProvider,
   type ChildCoreProvider,
 } from "./src/providers.js";
-import { rollOutPolicy } from "./src/policy-rollout.js";
+import { rollOutPolicy, selectedCanary } from "./src/policy-rollout.js";
 import { CrabhelmReconciler } from "./src/reconciler.js";
 import { CrabhelmRegistry } from "./src/registry.js";
 import path from "node:path";
@@ -232,15 +232,7 @@ export default definePluginEntry({
             const version = readRequiredInteger(raw, "version");
             const clawIds = readStringArray(raw, "clawIds");
             const expectedGenerations = readGenerationMap(raw.expectedGenerations, clawIds);
-            const canaryId = typeof raw.canaryId === "string" && raw.canaryId.trim()
-              ? raw.canaryId.trim()
-              : undefined;
-            if (canaryId && !clawIds.includes(canaryId)) {
-              throw new Error("canaryId must be one of clawIds");
-            }
-            if (clawIds.length > 1 && !canaryId) {
-              throw new Error("canaryId is required when applying a policy to multiple claws");
-            }
+            const canaryId = selectedCanary(raw.canaryId, clawIds);
             return rollOutPolicy(registry, reconciler, {
               policyId, version, clawIds, expectedGenerations, canaryId,
               actor: "gateway-operator", surface: "operator",

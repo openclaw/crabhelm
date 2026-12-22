@@ -316,8 +316,12 @@ export class CrabhelmRegistry {
   }
 
   #withDefaultDeployment(input: CreateClawInput): CreateClawInput {
+    const supplied = input.deployment?.target;
+    if (supplied !== undefined && (typeof supplied !== "string" || !supplied.trim())) {
+      throw requestError("deployment target is required");
+    }
     if (!this.#defaultDeployment) return input;
-    const target = input.deployment?.target ?? this.#defaultDeployment.target;
+    const target = supplied?.trim() ?? this.#defaultDeployment.target;
     const configured = this.#deploymentTargets?.get(target);
     return {
       ...input,

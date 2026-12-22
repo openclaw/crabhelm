@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reject blank pairing accounts, deployment targets and policy canaries instead of silently dropping the selection. Check GitHub import scopes in the simulator too.
+- Show help for every offline FakeCo command and reject missing or blank option values before reading inputs or writing output.
+- Keep fleet rows, policies, placement metrics and activity inside narrow console windows. Show navigation labels on phones.
+- Move from the TypeScript native preview to stable 7.1.2, use pnpm 12.30.1 throughout and pin the AWS control-plane image to Node.js 22.24.0.
+
 - Stop policy rollout when the canary still reports readiness for an earlier generation or a concurrent edit supersedes the applied policy.
 
 - Update the AWS and WebSocket clients and the Worker test toolchain. The new Miniflare dependency pins pull in the patched semver 7.8.6 through sharp.

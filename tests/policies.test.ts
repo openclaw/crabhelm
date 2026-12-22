@@ -180,6 +180,16 @@ test("policy API requires and verifies a converged canary before applying the re
     assert.equal(missingCanary.status, 422);
     assert.match((await missingCanary.json() as { error: string }).error, /canaryId is required/);
 
+    for (const canaryId of ["", "  ", null, clawIds[1]]) {
+      const rejected = await fetch(`${base}/apply`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ version: 1, clawIds: [clawIds[0]], expectedGenerations, canaryId }),
+      });
+      assert.equal(rejected.status, 422);
+      assert.match((await rejected.json() as { error: string }).error, /canaryId/);
+    }
+
     const appliedResponse = await fetch(`${base}/apply`, {
       method: "POST",
       headers: { "content-type": "application/json" },

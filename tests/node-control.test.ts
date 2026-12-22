@@ -1229,6 +1229,10 @@ test("node control lists and approves native Slack pairing on the enrolled child
     },
   });
 
+  for (const accountId of ["", "   "]) {
+    await assert.rejects(control.listPairing(claw, { accountId }), /accountId/);
+    await assert.rejects(control.approvePairing(claw, { code: "ABC123", accountId }), /accountId/);
+  }
   const listed = await control.listPairing(claw);
   assert.deepEqual(listed.requests, [request]);
   const approved = await control.approvePairing(claw, { code: "ABC123" });

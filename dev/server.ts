@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createCrabhelmApiHandler } from "../src/http.js";
+import { normalizeGitHubQuery } from "../src/github.js";
 import { SimulatorChildCoreProvider } from "../src/providers.js";
 import { CrabhelmReconciler } from "../src/reconciler.js";
 import { CrabhelmRegistry } from "../src/registry.js";
@@ -27,7 +28,8 @@ const api = createCrabhelmApiHandler({
   registry,
   reconciler,
   githubSource: {
-    async preview(source) {
+    async preview(query) {
+      const source = normalizeGitHubQuery(query);
       return {
         source,
         truncated: false,

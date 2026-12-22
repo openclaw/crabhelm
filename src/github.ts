@@ -63,7 +63,7 @@ export class GitHubRestMemberSource implements GitHubMemberSource {
   }
 
   async preview(rawQuery: GitHubImportQuery): Promise<GitHubImportPreview> {
-    const query = normalizeQuery(rawQuery);
+    const query = normalizeGitHubQuery(rawQuery);
     const path = queryPath(query);
     const members: GitHubImportMember[] = [];
     const seen = new Set<number>();
@@ -116,18 +116,18 @@ export class GitHubRestMemberSource implements GitHubMemberSource {
   }
 }
 
-function normalizeQuery(value: GitHubImportQuery): GitHubImportQuery {
+export function normalizeGitHubQuery(value: GitHubImportQuery): GitHubImportQuery {
   const input = asRecord(value);
   const organization = requireSlug(input.organization, "organization");
   if (input.scope === "organization") {
-    const role = input.role ?? "all";
+    const role = input.role === undefined ? "all" : input.role;
     if (role !== "all" && role !== "admin" && role !== "member") {
       throw requestError("organization role must be all, admin, or member");
     }
     return { scope: "organization", organization, role };
   }
   if (input.scope === "team") {
-    const role = input.role ?? "all";
+    const role = input.role === undefined ? "all" : input.role;
     if (role !== "all" && role !== "maintainer" && role !== "member") {
       throw requestError("team role must be all, maintainer, or member");
     }
@@ -139,7 +139,7 @@ function normalizeQuery(value: GitHubImportQuery): GitHubImportQuery {
     };
   }
   if (input.scope === "repository") {
-    const permission = input.permission ?? "maintain";
+    const permission = input.permission === undefined ? "maintain" : input.permission;
     if (permission !== "maintain" && permission !== "admin") {
       throw requestError("repository permission must be maintain or admin");
     }
