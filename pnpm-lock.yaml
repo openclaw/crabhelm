@@ -198,8 +198,8 @@ importers:
         specifier: 3.1196.0
         version: 3.1196.0
       '@aws-sdk/client-sqs':
-        specifier: 3.1194.0
-        version: 3.1194.0
+        specifier: 3.1196.0
+        version: 3.1196.0
       '@cloudflare/vitest-plugin':
         specifier: 1.13.0
         version: 1.13.0(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)))
@@ -256,8 +256,8 @@ packages:
     resolution: {integrity: sha512-IeUUVp6eCWlPe14ZZlXlPYAvJC83VJxpFflzdJBqWHkQJ/p7WAfqpY31c8xA2onPlg//xNS/FnkvtEeAG/3rhA==}
     engines: {node: '>=20.0.0'}
 
-  '@aws-sdk/client-sqs@3.1194.0':
-    resolution: {integrity: sha512-F9HD7vYP8HdX1GUGtjJdxn3TDn9ov3jy7HQM2XxmsZNIjmBCHLWD71HQ5KNpFgkr0CgMyzFjsRhp4RXuZ2JSaQ==}
+  '@aws-sdk/client-sqs@3.1196.0':
+    resolution: {integrity: sha512-PsnnG4AXjbN8mXroapcX93Nou04yDsjzKyLXYDYzfaUNRmfGYohKAhKKzu896rRuMIECC0xky1rr4dcRUhC3IA==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/core@3.982.2':
@@ -1522,7 +1522,7 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
-  '@aws-sdk/client-sqs@3.1194.0':
+  '@aws-sdk/client-sqs@3.1196.0':
     dependencies:
       '@aws-sdk/core': 3.982.2
       '@aws-sdk/credential-provider-node': 3.973.2
