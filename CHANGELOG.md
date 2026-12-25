@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Schedule weekly dependency updates with the existing two-day npm cooldown and a seven-day cooldown for Docker images and GitHub Actions.
+
 - Reject blank pairing accounts, deployment targets and policy canaries instead of silently dropping the selection. Check GitHub import scopes in the simulator too.
 - Show help for every offline FakeCo command and reject missing or blank option values before reading inputs or writing output.
 - Keep fleet rows, policies, placement metrics and activity inside narrow console windows. Show navigation labels on phones.
