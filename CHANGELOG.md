@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update Vite to 8.4.5 for fixes to CSS hot reload and build license-file discovery.
+
 - Schedule weekly dependency updates with the existing two-day npm cooldown and a seven-day cooldown for Docker images and GitHub Actions.
 
 - Reject blank pairing accounts, deployment targets and policy canaries instead of silently dropping the selection. Check GitHub import scopes in the simulator too.
